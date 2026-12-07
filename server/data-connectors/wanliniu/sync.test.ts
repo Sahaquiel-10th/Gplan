@@ -151,7 +151,7 @@ test("销售出库跨多天时按24小时分片并逐段保存游标", async () 
   assert.equal(savedSaleCursors.at(-1), "2026-08-23T08:00:00.000Z");
 });
 
-test("固定调度始终对准下一个北京时间03:00", () => {
+test("显式配置03:00时对准下一个北京时间03:00", () => {
   assert.equal(
     millisecondsUntilNextShanghaiTime(new Date("2026-09-02T01:00:00.000Z"), "03:00"),
     18 * 3_600_000
@@ -160,4 +160,11 @@ test("固定调度始终对准下一个北京时间03:00", () => {
     millisecondsUntilNextShanghaiTime(new Date("2026-09-02T18:59:00.000Z"), "03:00"),
     60_000
   );
+});
+
+test('北京时间零点调度正确跨日，执行结束后仍对准下一次零点',()=>{
+ assert.equal(millisecondsUntilNextShanghaiTime(new Date('2026-12-07T15:59:59.999Z'),'00:00'),1);
+ assert.equal(millisecondsUntilNextShanghaiTime(new Date('2026-12-07T16:00:00.000Z'),'00:00'),24*3_600_000);
+ assert.equal(millisecondsUntilNextShanghaiTime(new Date('2026-12-07T20:35:00.000Z'),'00:00'),19*3_600_000+25*60_000);
+ assert.equal(millisecondsUntilNextShanghaiTime(new Date('2026-12-31T15:59:00.000Z'),'00:00'),60_000);
 });

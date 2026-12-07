@@ -310,8 +310,9 @@ export class WanliniuSyncScheduler {
   }
 
   private scheduleNext() {
-    const dailyTime = process.env.WANLINIU_SYNC_DAILY_TIME?.trim() || "03:00";
-    const delayMs = millisecondsUntilNextShanghaiTime(new Date(), dailyTime);
+    const dailyTime = process.env.WANLINIU_SYNC_DAILY_TIME?.trim() || "00:00";
+    const now = new Date();
+    const delayMs = millisecondsUntilNextShanghaiTime(now, dailyTime);
     this.timer = setTimeout(async () => {
       this.timer = undefined;
       try {
@@ -321,6 +322,7 @@ export class WanliniuSyncScheduler {
       }
     }, delayMs);
     this.timer.unref();
+    console.log(JSON.stringify({event:'wanliniu_sync_scheduled',dailyTime,timeZone:'Asia/Shanghai',nextRunAt:new Date(now.getTime()+delayMs).toISOString()}));
   }
 
   private async tick() {
