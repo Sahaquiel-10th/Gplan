@@ -15,7 +15,7 @@ export function yesterdayShanghai(date = new Date()) {
 }
 export function publicationVersion(cursors: RowDataPacket[],inventoryRevision='unavailable') {
   // Include policy changes, so persisted reports never retain an obsolete grouping rule.
-  return crypto.createHash('sha256').update(JSON.stringify(['daily-v5-approved-stock-scope',reportShops,cursors.filter(c=>c.resource_name!=='inventory'),inventoryRevision])).digest('hex');
+  return crypto.createHash('sha256').update(JSON.stringify(['daily-v6-complete-transfer-window',reportShops,cursors.filter(c=>c.resource_name!=='inventory'),inventoryRevision])).digest('hex');
 }
 const schemaTasks=new WeakMap<Pool,Promise<void>>();
 async function schema(pool: Pool) {

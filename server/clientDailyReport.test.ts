@@ -2,16 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildClientReport,reportDate,reportShops } from './clientDailyReport.js';
 import type { Connection } from 'mysql2/promise';
-function mockDb(sources:any[][],unresolved=0):Connection{
+function mockDb(sources:any[][],unresolved=0,approvedThrough='2026-11-19T03:00:00Z',approvedRows?:any[]):Connection{
  return {query:async(sql:string,params:any[])=>{
   if(sql.includes('FROM ods_wln_sale_outbound h'))return[sources[0]||[]];
   if(sql.includes('FROM ods_wln_purchase_inbound h'))return[sources[1]||[]];
   if(sql.includes('SELECT COUNT(*) unresolved_rows FROM ods_wln_stock_movements'))return[[{unresolved_rows:unresolved}]];
   if(sql.includes('FROM ods_wln_stock_movements m'))return[sources[2]||[]];
   if(sql.includes('SELECT resource_name,cursor_json'))return[sources[4]||[]];
-  if(sql.includes('SELECT cursor_json'))return[[{cursor_json:{initialFrom:'2026-08-22T16:00:00Z',modifiedThrough:'2026-11-19T03:00:00Z'}}]];
+  if(sql.includes('SELECT cursor_json'))return[[{cursor_json:{initialFrom:'2026-08-22T16:00:00Z',modifiedThrough:approvedThrough}}]];
   if(sql.includes('SELECT COUNT(*) unresolved_rows'))return[[{unresolved_rows:0}]];
-  if(sql.includes('FROM ods_wln_approved_stock_stream m'))return[[
+  if(sql.includes('FROM ods_wln_approved_stock_stream m'))return[approvedRows??[
    ...(sources[2]||[]).filter(r=>r.resource!=='sales_return').map(r=>({...r,bill_type_name:r.resource==='transfer_out'?'调拨出库':'调拨入库',quantity_delta:r.resource==='transfer_out'?-r.quantity:r.quantity,document_no:'D-test'}))
   ]];
   if(sql.includes('FROM ods_wln_client_after_sales'))return[[]];
@@ -69,4 +69,35 @@ test('未能确认商品身份的仓库记录不外泄，并明确标注数据�
  const db=mockDb([[],[],[],[],['transfer_in','transfer_out','sales_return'].map(resource_name=>({resource_name,cursor_json:{initialFrom:'2026-08-22T16:00:00Z',modifiedThrough:'2026-11-19T03:00:00Z'}}))],2);
  const result=await buildClientReport(db,'company_default','2026-11-18');
  assert.equal(result.rows.length,0);assert.equal(result.movementStatus.status,'partial');assert.equal(result.movementStatus.unresolved_rows,2);assert.match(result.movementStatus.message!,/无法确认品牌/);
+});
+
+const transferIncidentProduct={product_code:'6958717860100',product_name:'80g柔润保湿霜',movement_time:'2026-11-30T00:00:00+08:00'};
+function transferIncidentSources(){return[
+ [{...transferIncidentProduct,shop_id:'E193AF01F2CE3679BF5A61FAF67231F9',storage_code:'CK001',quantity:587}],[],
+ [{...transferIncidentProduct,resource:'transfer_out',storage_code:'CK001',quantity:13000},
+  {...transferIncidentProduct,resource:'transfer_in',storage_code:'CK008',quantity:13000},
+  {...transferIncidentProduct,resource:'sales_return',storage_code:'CK001',quantity:86}],
+ [{rows_json:[{...transferIncidentProduct,source_spec_uid:'spec',storage_code:'CK001',quantity:22757,inventory_date:'2026-12-01',snapshot_time:'2026-12-01T03:05:27+08:00'}],quality_json:{status:'complete'},revision:'frozen'}],
+ ['transfer_in','transfer_out','sales_return'].map(resource_name=>({resource_name,cursor_json:{initialFrom:'2026-08-22T16:00:00Z',modifiedThrough:'2026-11-30T19:36:24Z'}}))
+];}
+
+test('凌晨旧流水只覆盖业务日早段时，保留已同步的13000调拨，不因切源变成只有587销售',async()=>{
+ for(const partialRows of [[],[{...transferIncidentProduct,bill_type_name:'调拨出库',storage_code:'CK001',quantity_delta:-500,document_no:'early-partial'}]]){
+  const result=await buildClientReport(mockDb(transferIncidentSources(),0,'2026-11-29T19:38:26Z',partialRows),'company_default','2026-11-30');
+  const outgoing=result.rows.filter(r=>r.outbound_type==='TRANSFER');
+  assert.equal(outgoing.length,1);assert.equal(outgoing[0].outbound_quantity,13000);
+  assert.equal(result.rows.find(r=>r.inbound_type==='TRANSFER')!.inbound_quantity,13000);
+  assert.equal(result.rows.find(r=>r.outbound_type==='SALES')!.outbound_quantity,587);
+  assert.equal(result.rows.filter(r=>r.record_type==='outbound').reduce((sum,r)=>sum+r.outbound_quantity!,0),13587);
+  assert.equal(result.rows.find(r=>r.record_type==='inventory')!.inventory_quantity,22757);
+  assert.equal(result.movementStatus.status,'partial');
+ }
+});
+
+test('次日完整流水发布后再切换调拨来源，13000只计一次并保持历史库存',async()=>{
+ const result=await buildClientReport(mockDb(transferIncidentSources(),0,'2026-11-30T19:36:37Z'),'company_default','2026-11-30');
+ const outgoing=result.rows.filter(r=>r.outbound_type==='TRANSFER');assert.equal(outgoing.length,1);assert.equal(outgoing[0].outbound_quantity,13000);
+ assert.equal(result.rows.find(r=>r.inbound_type==='TRANSFER')!.inbound_quantity,13000);
+ assert.equal(result.rows.find(r=>r.record_type==='inventory')!.inventory_quantity,22757);
+ assert.equal(result.movementStatus.status,'complete');
 });

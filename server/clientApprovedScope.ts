@@ -245,6 +245,7 @@ export async function syncClientAfterSales(company:string){if(process.env.DATA_D
 const canonicalProduct=`AND p.sku_code=(SELECT p2.sku_code FROM ods_wln_products p2 WHERE p2.company_id=p.company_id AND p2.source_spec_uid=p.source_spec_uid ORDER BY p2.source_modified_at DESC,p2.ingested_at DESC,p2.sku_code DESC LIMIT 1)`;
 export async function loadApprovedStock(db:Db,company:string,date:string){
  const coverage=await approvedCoverage(db,company,date);
+ const completeTransferDay=coverage.status==='complete';
  const covered=!!coverage.available_from&&date>=coverage.available_from&&date<=mysqlDateInShanghai(new Date(coverage.synced_through!)).slice(0,10);
  if(!covered)return{coverage,coversTransfers:false,rows:[] as RowDataPacket[]};
  const[rows]=await db.query<RowDataPacket[]>(`SELECT m.bill_type_name,m.document_no,m.storage_code,m.quantity_delta,
@@ -262,7 +263,10 @@ export async function loadApprovedStock(db:Db,company:string,date:string){
  WHERE m.company_id=? AND m.bill_date>=? AND m.bill_date<DATE_ADD(?,INTERVAL 1 DAY) AND m.occurred_at<=? AND m.storage_code IN ('CK001','CK008')
  AND (m.source_spec_uid IS NULL OR NOT EXISTS(SELECT 1 FROM ods_wln_products p WHERE p.company_id=m.company_id AND p.source_spec_uid=m.source_spec_uid))`,[company,date,date,mysqlDateInShanghai(new Date(coverage.synced_through!))]);
  const missingCount=Number(missing[0]?.unresolved_rows||0);if(missingCount){coverage.status='partial';coverage.unresolved_rows=missingCount;coverage.message=`${missingCount}条新增库存明细无法确认商品品牌，未提供，缺失不能视为零`;}
- const coversTransfers=Number(missing[0]?.unresolved_transfers||0)===0;
+ // A cursor on this same business day only covers its early hours. Until a
+ // later-day capture has finished, retain the independently synced transfer
+ // documents rather than hiding them behind an older, partial stream.
+ const coversTransfers=completeTransferDay&&Number(missing[0]?.unresolved_transfers||0)===0;
  return{coverage,coversTransfers,rows:rows.flatMap(r=>{const m=approvedMovement(r.bill_type_name,Number(r.quantity_delta));if(!m||(!coversTransfers&&(m.inbound_type?.startsWith('TRANSFER')||m.outbound_type?.startsWith('TRANSFER'))))return[];return[{...r,...m,shop_id:null,source_document_no:r.document_no} as RowDataPacket];})};
 }
 export function mergeMovementCoverage(a:ScopeCoverage,b:ScopeCoverage):ScopeCoverage{
