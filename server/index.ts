@@ -51,7 +51,8 @@ import {
   hupunSkillStatus,
   listHupunReadOnlyApis
 } from "./hupunSkill.js";
-import { asyncRoute, auth, requireRole } from "./middleware.js";
+import { asyncRoute, auth, cookieValue, invalidateSessions, requireRole, sessionCookieOptions, startSession } from "./middleware.js";
+import { desktopShortcutRouter } from "./desktopShortcut.js";
 import { MemorySyncScheduler } from "./memorySync.js";
 import { callModel } from "./modelGateway.js";
 import { managementBriefDimensions, normalizeManagementBriefDimensionIds } from "./managementBriefs.js";
@@ -160,6 +161,7 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true });
 });
 
+app.use("/api/auth/desktop", desktopShortcutRouter(store, jwtSecret));
 app.use("/api/open/v1", clientDataApiRouter);
 app.use("/api", createOperationsRouter(store, jwtSecret));
 app.use("/api", createDashboardRouter(store, jwtSecret));
@@ -359,14 +361,6 @@ function publicAgent(agent: Agent, users: User[], viewerId = "") {
 
 function hasExplicitMemoryIntent(content: string) {
   return /(?:请)?(?:记住|记得|帮我记|你要记)|我的名字(?:是|叫)|我叫/.test(content);
-}
-
-function cookieValue(req: Request, name: string) {
-  return req.headers.cookie
-    ?.split(";")
-    .map((item) => item.trim())
-    .find((item) => item.startsWith(`${name}=`))
-    ?.slice(name.length + 1);
 }
 
 function dateKey(value: string) {
@@ -639,9 +633,7 @@ app.post("/api/auth/login", asyncRoute(async (req, res) => {
     return res.status(401).json({ error: "用户名或密码错误" });
   }
   loginAttempts.delete(attemptKey);
-  const token = signToken({ sub: user.id, role: user.role }, jwtSecret);
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  res.setHeader("Set-Cookie", `gplan_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure}`);
+  startSession(res, user, jwtSecret);
   res.json({ user: publicUser(user) });
 }));
 
@@ -654,17 +646,20 @@ app.post("/api/me/password", auth(jwtSecret), asyncRoute(async (req, res) => {
   const newPassword = requiredString(req.body.newPassword, "新密码");
   if (newPassword.length < 8) throw new Error("新密码至少需要 8 个字符");
   if (currentPassword === newPassword) throw new Error("新密码不能与当前密码相同");
-  await store.mutate((db) => {
+  const user = await store.mutate((db) => {
     const target = db.users.find((item) => item.id === req.user!.id && item.enabled);
     if (!target || !verifyPassword(currentPassword, target.passwordHash)) throw new Error("当前密码错误");
     target.passwordHash = hashPassword(newPassword);
+    invalidateSessions(target);
+    return target;
   });
+  startSession(res, user, jwtSecret);
   res.json({ ok: true });
 }));
 
 app.post("/api/auth/logout", (_req, res) => {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  res.setHeader("Set-Cookie", `gplan_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`);
+  res.clearCookie("gplan_session", sessionCookieOptions());
+  res.clearCookie("gplan_admin_tools", { ...sessionCookieOptions(), path: "/api/admin" });
   res.json({ ok: true });
 });
 
@@ -1790,6 +1785,9 @@ app.patch("/api/admin/users/:id", ...admin, asyncRoute(async (req, res) => {
   const user = await store.mutate((db) => {
     const target = db.users.find((item) => item.id === req.params.id);
     if (!target) throw new Error("用户不存在");
+    const password = typeof req.body.password === "string" ? req.body.password.trim() : "";
+    if (password && password.length < 8) throw new Error("密码至少需要 8 个字符");
+    const { username: oldName, role: oldRole } = target;
     if (typeof req.body.username === "string" && req.body.username.trim()) {
       const username = req.body.username.trim();
       if (db.users.some((item) => item.id !== target.id && item.username === username)) throw new Error("用户名已存在");
@@ -1797,9 +1795,12 @@ app.patch("/api/admin/users/:id", ...admin, asyncRoute(async (req, res) => {
     }
     if (typeof req.body.enabled === "boolean") target.enabled = req.body.enabled;
     if (req.body.role === "admin" || req.body.role === "user") target.role = req.body.role;
-    if (typeof req.body.password === "string" && req.body.password.trim()) {
-      if (req.body.password.trim().length < 8) throw new Error("密码至少需要 8 个字符");
-      target.passwordHash = hashPassword(req.body.password.trim());
+    if (password) target.passwordHash = hashPassword(password);
+    if (password || !target.enabled || target.username !== oldName) {
+      invalidateSessions(target);
+    } else if (target.role !== oldRole) {
+      // Password sessions use the current database role on every request.
+      delete target.desktopShortcuts;
     }
     return target;
   });

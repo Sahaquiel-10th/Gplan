@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from "react";
 import {ArrowLeft,Menu,Upload,FolderOpen,FileArchive,History,Download,Plus,Check,LoaderCircle,RefreshCw,X,FileSpreadsheet,ChevronRight} from "lucide-react";
-import type {InvoiceRow,PublicInvoiceJob} from "../server/invoiceTypes";
+import {invoiceHeaders, maxInvoiceDetailsLength, type InvoiceRow, type PublicInvoiceJob} from "../server/invoiceTypes";
 import {isInvoiceAuxiliaryPath} from "../shared/invoiceFilePolicy.mjs";
 import "./commerce.css";
 import "./invoices.css";
@@ -53,11 +53,11 @@ export function InvoiceWorkspace({api,userId,agentId,onBack,onOpenSidebar}:{api:
   }
   async function openJob(id:string){await action("正在读取历史任务",async()=>{const r=await api<{job:PublicInvoiceJob}>(`${apiRoot}/jobs/${encodeURIComponent(id)}`);accept(r.job);setHistoryOpen(false);});}
   async function retry(itemId?:string){if(!job||disabled)return;await action("正在重试未完成项",async()=>{const old=ref.current.retry;const request=old?.jobId===job.id&&old.itemId===itemId?old:{jobId:job.id,itemId,key:uid()};save({retry:request});const r=await api<{job:PublicInvoiceJob}>(`${apiRoot}/jobs/${encodeURIComponent(job.id)}/retry`,{method:"POST",body:JSON.stringify({requestKey:request.key,itemId})});accept(r.job);save({retry:undefined});});}
-  function edit(row:InvoiceRow){setEditing({id:row.id,fields:{seller:row.seller,buyer:row.buyer,date:row.date,number:row.number,code:row.code,net:row.net===null?"":(row.net/100).toFixed(2),tax:row.tax===null?"":(row.tax/100).toFixed(2),total:row.total===null?"":(row.total/100).toFixed(2),currency:row.currency,remark:row.remark}});}
+  function edit(row:InvoiceRow){setEditing({id:row.id,fields:{seller:row.seller,buyer:row.buyer,date:row.date,number:row.number,code:row.code,net:row.net===null?"":(row.net/100).toFixed(2),tax:row.tax===null?"":(row.tax/100).toFixed(2),total:row.total===null?"":(row.total/100).toFixed(2),currency:row.currency,remark:row.remark,contentDetails:row.contentDetails??""}});}
   async function saveEdit(){if(!job||!editing)return;await action("正在保存核对结果",async()=>{const r=await api<{job:PublicInvoiceJob}>(`${apiRoot}/jobs/${encodeURIComponent(job.id)}/rows/${encodeURIComponent(editing.id)}`,{method:"PATCH",body:JSON.stringify({row:editing.fields,expectedRevision:job.revision})});accept(r.job);setEditing(null);void loadHistory().catch(()=>undefined);});}
   const acceptTypes=config?.extensions.join(",");
   return <main className="creative-workspace invoice-workspace">
-    <header className="creative-header"><div className="creative-header-title"><button className="creative-icon-button" aria-label="返回智能体" onClick={onBack}><ArrowLeft size={18}/></button><button className="mobile-menu creative-icon-button" aria-label="打开侧栏" onClick={onOpenSidebar}><Menu size={18}/></button><div><h1>发票汇总助手</h1><p>上传发票，自动整理成你熟悉的汇总表。</p></div></div><button className="creative-secondary" aria-expanded={historyOpen} onClick={()=>setHistoryOpen(!historyOpen)}><History size={16}/>历史任务</button></header>
+    <header className="creative-header"><div className="creative-header-title"><button className="creative-icon-button" aria-label="返回智能体" onClick={onBack}><ArrowLeft size={18}/></button><button className="mobile-menu creative-icon-button" aria-label="打开侧栏" onClick={onOpenSidebar}><Menu size={18}/></button><div><h1>发票汇总助手</h1><p>自动识别开票明细和金额，汇总到同一张表。</p></div></div><button className="creative-secondary" aria-expanded={historyOpen} onClick={()=>setHistoryOpen(!historyOpen)}><History size={16}/>历史任务</button></header>
     <div className="creative-body invoice-body">
       {error&&<div role="alert" className="invoice-error"><span>{error}</span><button aria-label="关闭提示" onClick={()=>setError("")}><X size={16}/></button></div>}
       {config?.message&&<p className="creative-note">{config.message}</p>}
@@ -75,12 +75,47 @@ export function InvoiceWorkspace({api,userId,agentId,onBack,onOpenSidebar}:{api:
           <div className="invoice-stats"><div><span>已识别发票</span><strong>{stats.invoices}<small> 张</small></strong></div><div><span>已去重</span><strong>{stats.duplicates}</strong></div><div><span>未完成文件</span><strong className={stats.failed?"invoice-warning":""}>{stats.failed}</strong></div><div><span>待核对发票</span><strong className={stats.review?"invoice-warning":""}>{stats.review}</strong></div></div>
           {!active&&stats.failed>0&&<div className="invoice-caution"><span>有 {stats.failed} 个文件尚未完整识别，已完成的结果会保留。汇总表会注明未完成项。</span><button className="creative-secondary" disabled={!!working} onClick={()=>void retry()}><RefreshCw size={15}/>仅重试未完成项</button></div>}
           {(stats.review>0||stats.failed>0)&&<p className="invoice-review-note">标记的缺失、金额不一致等问题可在下方核对。未知金额留空，不当作 0；没有读全时不会显示完整总额。</p>}
-          {!!rows.length&&<div className="invoice-table-scroll"><table><thead><tr>{["序号","销货方","开票日期","发票号码","未税金额（元）","税额（元）","价税合计（元）","备注",""].map((h,i)=><th key={i}>{h}</th>)}</tr></thead><tbody>{rows.map(({row:r,source,attachmentId},i)=><tr key={r.id} className={r.warnings.length?"needs-review":""}><td>{i+1}</td><td>{r.seller||"待核对"}</td><td>{r.date||"—"}</td><td className="invoice-number">{r.number||"待核对"}</td><td>{money(r.net)}</td><td>{money(r.tax)}</td><td>{money(r.total)}</td><td><span>{r.remark}</span>{r.warnings.map((w,i)=><small className="invoice-warning" key={i}>{w}</small>)}<a href={`/api/attachments/${encodeURIComponent(attachmentId)}/content?download=1`} title={source}>下载原件</a></td><td><button className="creative-text-button" disabled={disabled} onClick={()=>edit(r)}>校对</button></td></tr>)}</tbody></table></div>}
+          {!!rows.length&&<div className="invoice-table-scroll">
+            <table>
+              <thead><tr>{[...invoiceHeaders, "操作"].map(h=><th key={h}>{h}</th>)}</tr></thead>
+              <tbody>{rows.map(({row:r,source,attachmentId},i)=><tr key={r.id} className={r.warnings.length?"needs-review":""}>
+                <td>{i+1}</td><td>{r.seller||"待核对"}</td><td>{r.date||"—"}</td><td className="invoice-number">{r.number||"待核对"}</td>
+                <td>{money(r.net)}</td><td>{money(r.tax)}</td><td>{money(r.total)}</td>
+                <td>
+                  <span>{r.remark}</span>
+                  {r.warnings.map((w,i)=><small className="invoice-warning" key={i}>{w}</small>)}
+                  <a href={`/api/attachments/${encodeURIComponent(attachmentId)}/content?download=1`} title={source}>下载原件</a>
+                </td>
+                <td className="invoice-content"><div>{r.contentDetails || (r.contentDetails === undefined ? "历史任务，可校对补录" : "待核对")}</div></td>
+                <td><button className="creative-text-button" disabled={disabled} onClick={()=>edit(r)}>校对</button></td>
+              </tr>)}</tbody>
+            </table>
+          </div>}
           {!active&&!rows.length&&<div className="invoice-empty"><FileSpreadsheet size={30}/><p>这批尚未识别出发票，查看下面的文件说明后可重试。</p></div>}
           <details className="invoice-file-details" open={stats.failed>0||undefined}><summary>查看文件处理详情 · {stats.files} 个文件</summary>{job.items.map(item=><div className="invoice-file" key={item.id}><div><strong>{item.filename}</strong><small>{statusName[item.status]}{item.error?` · ${item.error}`:""}</small>{item.units.filter(u=>u.error).map(u=><small key={u.id}>第 {u.page} 页：{u.error}</small>)}<a href={`/api/attachments/${encodeURIComponent(item.attachmentId)}/content?download=1`}>下载原文件</a></div>{["failed","partial","interrupted"].includes(item.status)&&<button className="creative-text-button" disabled={disabled} onClick={()=>void retry(item.id)}>重试此文件</button>}</div>)}</details>
         </section>}
       </>}
     </div>
-    <dialog ref={modalRef} className="invoice-dialog" onCancel={()=>setEditing(null)}><div className="invoice-line"><h2>校对发票</h2><button className="creative-icon-button" aria-label="关闭校对" onClick={()=>setEditing(null)}><X size={17}/></button></div><p>请对照原件修改。保存后，下载表格会使用校对后的字段。</p>{editing&&<form onSubmit={e=>{e.preventDefault();void saveEdit();}}><div className="invoice-edit-grid">{[["seller","销货方"],["buyer","购买方"],["date","开票日期"],["number","发票号码"],["code","发票代码"],["currency","币种"],["net","未税金额"],["tax","税额"],["total","价税合计"],["remark","备注"]].map(([field,label])=><label key={field}>{label}<input type={field==="date"?"date":"text"} inputMode={["net","tax","total"].includes(field)?"decimal":undefined} maxLength={field==="remark"?1000:200} value={editing.fields[field]} onChange={e=>setEditing({...editing,fields:{...editing.fields,[field]:e.target.value}})}/></label>)}</div>{error&&<p className="invoice-warning">{error}</p>}<button className="creative-primary" disabled={!!working}><Check size={16}/>保存核对结果</button></form>}</dialog>
+    <dialog ref={modalRef} className="invoice-dialog" onCancel={()=>setEditing(null)}>
+      <div className="invoice-line">
+        <h2>校对发票</h2>
+        <button className="creative-icon-button" aria-label="关闭校对" onClick={()=>setEditing(null)}><X size={17}/></button>
+      </div>
+      <p>请对照原件修改。保存后，下载表格会使用校对后的字段。</p>
+      {editing&&<form onSubmit={e=>{e.preventDefault();void saveEdit();}}>
+        <div className="invoice-edit-grid">
+          {[["seller","销货方"],["buyer","购买方"],["date","开票日期"],["number","发票号码"],["code","发票代码"],["currency","币种"],["net","未税金额"],["tax","税额"],["total","价税合计"],["remark","备注"]].map(([field,label])=>
+            <label key={field}>{label}
+              <input type={field==="date"?"date":"text"} inputMode={["net","tax","total"].includes(field)?"decimal":undefined} maxLength={field==="remark"?1000:200} value={editing.fields[field]} onChange={e=>setEditing({...editing,fields:{...editing.fields,[field]:e.target.value}})}/>
+            </label>
+          )}
+          <label className="invoice-details-editor">开票内容明细
+            <textarea rows={4} maxLength={maxInvoiceDetailsLength} placeholder="每行填写一个项目，可附规格、数量和金额" value={editing.fields.contentDetails} onChange={e=>setEditing({...editing,fields:{...editing.fields,contentDetails:e.target.value}})}/>
+          </label>
+        </div>
+        {error&&<p className="invoice-warning">{error}</p>}
+        <button className="creative-primary" disabled={!!working}><Check size={16}/>保存核对结果</button>
+      </form>}
+    </dialog>
   </main>;
 }

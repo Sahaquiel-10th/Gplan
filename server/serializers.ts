@@ -1,7 +1,7 @@
 import { AdminModel, ModelConfig, PublicModel, PublicUser, User } from "./types.js";
 
 export function publicUser(user: User): PublicUser {
-  const { passwordHash, ...safe } = user;
+  const { passwordHash, sessionVersion, desktopShortcuts, ...safe } = user;
   return safe;
 }
 

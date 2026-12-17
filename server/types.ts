@@ -1,10 +1,18 @@
 export type Role = "admin" | "user";
 
+export type DesktopShortcut = {
+  id: string;
+  deviceHash: string;
+  expiresAt: number;
+};
+
 export type User = {
   id: string;
   companyId: string;
   username: string;
   passwordHash: string;
+  sessionVersion?: string;
+  desktopShortcuts?: DesktopShortcut[];
   role: Role;
   enabled: boolean;
   createdAt: string;
@@ -322,6 +330,6 @@ export type Database = {
   settings: SystemSettings;
 };
 
-export type PublicUser = Omit<User, "passwordHash">;
+export type PublicUser = Omit<User, "passwordHash" | "sessionVersion" | "desktopShortcuts">;
 export type PublicModel = Omit<ModelConfig, "apiKey" | "systemPrompt"> & { hasApiKey: boolean };
 export type AdminModel = PublicModel & { systemPrompt: string };

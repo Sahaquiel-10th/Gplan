@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 
-const TOKEN_TTL_MS = 1000 * 60 * 60 * 12;
+export const TOKEN_TTL_MS = 1000 * 60 * 60 * 12;
 
 export function uid(prefix: string) {
   return `${prefix}_${crypto.randomBytes(10).toString("hex")}`;
@@ -33,13 +33,13 @@ export function signToken(payload: Record<string, unknown>, secret: string) {
 }
 
 export function verifyToken(token: string, secret: string) {
-  const [encoded, sig] = token.split(".");
-  if (!encoded || !sig) return null;
+  const [encoded, sig, extra] = token.split(".");
+  if (!encoded || !sig || extra !== undefined || !/^[A-Za-z0-9_-]{43}$/.test(sig)) return null;
   const expected = crypto.createHmac("sha256", secret).update(encoded).digest("base64url");
   if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
   const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
   if (typeof payload.exp !== "number" || payload.exp < Date.now()) return null;
-  return payload as { sub: string; role: string; scope?: string; exp: number };
+  return payload as { sub: string; role: string; scope?: string; exp: number; version?: string; desktopId?: string };
 }
 
 export function hashToken(token: string) {

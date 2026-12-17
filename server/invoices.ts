@@ -6,7 +6,7 @@ import type { Attachment, Database, User } from "./types.js";
 import { uid } from "./security.js";
 import { callModel } from "./modelGateway.js";
 import { invoiceAccess, invoiceAttachment, invoiceDate, invoiceCents, invoiceSystem, invoicePrompt, normalizeInvoiceRow, safeInvoicePath } from "./invoicePolicy.js";
-import { invoiceExtensions, invoiceLimits, type InvoiceItem, type InvoiceJob, type InvoiceRow } from "./invoiceTypes.js";
+import { invoiceExtensions, invoiceLimits, maxInvoiceDetailsLength, type InvoiceItem, type InvoiceJob, type InvoiceRow } from "./invoiceTypes.js";
 import { runInvoiceWorker, type InvoiceExpanded, type InvoicePrepared } from "./invoiceFiles.js";
 import { isInvoiceAuxiliaryPath } from "../shared/invoiceFilePolicy.mjs";
 
@@ -67,8 +67,36 @@ export class InvoiceService {
     const request=key(requestKey);
     const job=await this.store.mutate(db=>{const job=invoiceAccess(db,user,id).job;if(job.retryKeys.includes(request))return clone(job);if(["queued","processing"].includes(job.status))throw Error("任务还在处理中，请稍后重试未完成项");let count=0;for(const item of job.items){if(itemId&&item.id!==itemId)continue;if(!["failed","partial","interrupted"].includes(item.status))continue;invoiceAttachment(db,user,item.attachmentId);for(const unit of item.units)if(["failed","interrupted"].includes(unit.status)){unit.status="pending";unit.error="";count++;}if(!item.units.length)count++;if(item.units.length&&item.units.every(u=>u.status==="completed"&&!u.rows.length)){for(const u of item.units){u.status="pending";u.error="";count++;}item.units=[];}item.status="pending";item.error="";}if(!count)throw Error("没有可重试的未完成项");job.retryKeys.push(request);job.retryKeys=job.retryKeys.slice(-100);job.status="queued";job.updatedAt=now();job.revision++;return clone(job);});void this.tick();return job;
   }
-  async edit(user:User,id:string,rowId:string,input:unknown,revision:unknown){
-    return this.store.mutate(db=>{const job=invoiceAccess(db,user,id).job;if(job.status==="processing"||job.status==="queued")throw Error("请等本批处理结束后再校对");if(revision!==job.revision)throw Error("结果已有更新，请刷新后再保存");const original=job.items.flatMap(i=>i.units.flatMap(p=>p.rows)).find(r=>r.id===rowId);if(!original)throw Error("发票记录不存在");if(!input||typeof input!=="object"||Array.isArray(input))throw Error("请输入正确的发票字段");const v=input as Record<string,unknown>;const raw:Record<string,unknown>={...original,net:original.net===null?null:(original.net/100).toFixed(2),tax:original.tax===null?null:(original.tax/100).toFixed(2),total:original.total===null?null:(original.total/100).toFixed(2),warnings:[]};for(const k of ["seller","buyer","date","number","code","net","tax","total","currency","remark"])if(v[k]!==undefined){if(typeof v[k]!=="string"&&v[k]!==null)throw Error("金额及号码请按文本填写");if(String(v[k]||"").length>1000)throw Error("字段过长");if(["net","tax","total"].includes(k)&&v[k]!==null&&String(v[k]).trim()&&invoiceCents(v[k])===null)throw Error("金额请填写数字，最多两位小数；未知金额请留空");if(k==="date"&&v[k]&& !invoiceDate(v[k]))throw Error("开票日期请填写有效的年月日");raw[k]=v[k];}const updated=normalizeInvoiceRow(raw);Object.assign(original,updated,{id:original.id});reconcileInvoiceJob(job);return clone(job);});
+  async edit(user: User, id: string, rowId: string, input: unknown, revision: unknown) {
+    return this.store.mutate(db => {
+      const job = invoiceAccess(db, user, id).job;
+      if (job.status === "processing" || job.status === "queued") throw Error("请等本批处理结束后再校对");
+      if (revision !== job.revision) throw Error("结果已有更新，请刷新后再保存");
+      const original = job.items.flatMap(i => i.units.flatMap(p => p.rows)).find(r => r.id === rowId);
+      if (!original) throw Error("发票记录不存在");
+      if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("请输入正确的发票字段");
+      const v = input as Record<string, unknown>;
+      const raw: Record<string, unknown> = {
+        ...original,
+        net: original.net === null ? null : (original.net / 100).toFixed(2),
+        tax: original.tax === null ? null : (original.tax / 100).toFixed(2),
+        total: original.total === null ? null : (original.total / 100).toFixed(2),
+        warnings: [],
+      };
+      for (const k of ["seller", "buyer", "date", "number", "code", "net", "tax", "total", "currency", "remark", "contentDetails"]) {
+        if (v[k] === undefined) continue;
+        if (typeof v[k] !== "string" && v[k] !== null) throw Error("发票字段请按文本填写");
+        const max = k === "contentDetails" ? maxInvoiceDetailsLength : 1000;
+        if (String(v[k] || "").length > max) throw Error(`字段过长，最多可填${max}个字符`);
+        if (["net", "tax", "total"].includes(k) && v[k] !== null && String(v[k]).trim() && invoiceCents(v[k]) === null) throw Error("金额请填写数字，最多两位小数；未知金额请留空");
+        if (k === "date" && v[k] && !invoiceDate(v[k])) throw Error("开票日期请填写有效的年月日");
+        raw[k] = v[k];
+      }
+      const updated = normalizeInvoiceRow(raw);
+      Object.assign(original, updated, { id: original.id });
+      reconcileInvoiceJob(job);
+      return clone(job);
+    });
   }
   async tick(){
     if(this.running.size>=2)return;const db=await this.store.read();

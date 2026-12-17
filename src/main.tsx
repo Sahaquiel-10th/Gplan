@@ -10,6 +10,7 @@ import { CommerceWorkspace } from "./Commerce";
 import { ImageEditWorkspace } from "./ImageEdit";
 import { ReviewRepliesWorkspace } from "./ReviewReplies";
 import { InvoiceWorkspace } from "./Invoices";
+import { DesktopShortcut } from "./DesktopShortcut";
 import type { AgentSkill } from "../server/agentSkills";
 import React, { FormEvent, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -431,10 +432,10 @@ function MessageSources({ sources }: { sources?: SearchSource[] }) {
   );
 }
 
-function Login({ onDone }: { onDone: (user: User) => void }) {
+function Login({ onDone, initialError = "" }: { onDone: (user: User) => void; initialError?: string }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -573,7 +574,7 @@ function ChatApp({ user, onLogout, onUserChange }: { user: User; onLogout: () =>
       api<AppCapabilities>("/api/capabilities"),
       api<{ user: User }>("/api/me")
     ]);
-    if (sessionResult.user.role !== user.role || sessionResult.user.companyId !== user.companyId) {
+    if (sessionResult.user.id !== user.id || sessionResult.user.role !== user.role || sessionResult.user.companyId !== user.companyId) {
       onUserChange(sessionResult.user);
       return;
     }
@@ -1597,6 +1598,7 @@ function AgentEditorPage({ user, agent, agents, models, onCancel, onSaved }: {
 }
 
 function AccountPage({ user, onOpenSidebar }: { user: User; onOpenSidebar: () => void }) {
+  const [shortcutRevision, setShortcutRevision] = useState(0);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -1617,7 +1619,8 @@ function AccountPage({ user, onOpenSidebar }: { user: User; onOpenSidebar: () =>
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      setNotice("密码已更新");
+      setShortcutRevision(value => value + 1);
+      setNotice("密码已更新，原有桌面图标已停用。");
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "密码修改失败");
     }
@@ -1633,6 +1636,7 @@ function AccountPage({ user, onOpenSidebar }: { user: User; onOpenSidebar: () =>
         </div>
       </header>
       <div className="account-body">
+        <DesktopShortcut key={shortcutRevision} user={user} api={api} />
         <form className="account-panel" onSubmit={changePassword}>
           <div className="account-panel-title"><LockKeyhole size={18} /><h3>修改密码</h3></div>
           <label>当前密码<input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>
@@ -3505,6 +3509,7 @@ function PublicAgentPage({ slug }: { slug: string }) {
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [booting, setBooting] = useState(true);
+  const [loginError, setLoginError] = useState("");
   const publicAgentSlug = window.location.pathname.match(/^\/agents\/([^/]+)\/?$/)?.[1] || "";
 
   useEffect(() => {
@@ -3512,7 +3517,17 @@ function App() {
       setBooting(false);
       return;
     }
-    localStorage.removeItem("enterprise-ai-token");
+    const desktop = window.location.pathname === "/desktop";
+    const id = window.location.hash.match(/^#desktop=([a-f0-9]{48})$/)?.[1] || "";
+    if (desktop) window.history.replaceState(null, "", "/");
+    try { localStorage.removeItem("enterprise-ai-token"); } catch { /* Site storage may be disabled. */ }
+    if (desktop) {
+      api<{ user: User }>("/api/auth/desktop/login", { method: "POST", body: JSON.stringify({ id }) })
+        .then(result => setUser(result.user))
+        .catch(err => setLoginError(err instanceof ApiError ? err.message : "无法打开桌面图标，请检查网络后重试。"))
+        .finally(() => setBooting(false));
+      return;
+    }
     api<{ user: User }>("/api/me")
       .then((result) => setUser(result.user))
       .catch(() => undefined)
@@ -3521,7 +3536,7 @@ function App() {
 
   if (publicAgentSlug) return <PublicAgentPage slug={decodeURIComponent(publicAgentSlug)} />;
   if (booting) return <div className="boot">加载中...</div>;
-  if (!user) return <Login onDone={setUser} />;
+  if (!user) return <Login initialError={loginError} onDone={account => { setLoginError(""); setUser(account); }} />;
   return (
     <ChatApp
       key={user.id + ":" + user.companyId + ":" + user.role}

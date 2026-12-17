@@ -25,7 +25,7 @@ async function fixture(n=2){
   const store={read:async()=>db,mutate:async(fn:(db:Database)=>unknown)=>fn(db)} as Store;
   return {dir,db,store,user,peer,admin,agent};
 }
-const payload=(number="00123456789012345678",extra:Record<string,unknown>={})=>({seller:"测试销货方",buyer:"测试购买方",date:"2026-11-09",number,code:"",net:"100.00",tax:"6.00",total:"106.00",currency:"CNY",remark:"",...extra});
+const payload=(number="00123456789012345678",extra:Record<string,unknown>={})=>({seller:"测试销货方",buyer:"测试购买方",date:"2026-11-09",number,code:"",net:"100.00",tax:"6.00",total:"106.00",currency:"CNY",remark:"",contentDetails:["*信息技术服务*软件服务费"],...extra});
 const worker=(async(file:string)=>({units:[{page:1,text:path.basename(file)}]})) as typeof runInvoiceWorker;
 async function terminal(f:Awaited<ReturnType<typeof fixture>>,id:string){const end=Date.now()+6000;while(Date.now()<end){const j=f.db.invoiceJobs!.find(j=>j.id===id)!;if(!["queued","processing"].includes(j.status))return structuredClone(j);await new Promise(r=>setTimeout(r,5));}throw Error("invoice job timeout");}
 
@@ -141,9 +141,104 @@ test("independent files persist partial results; retry and duplicate creation ne
 test("byte duplicates skip the model; different files with the same invoice identity do not double count",async()=>{
  const f=await fixture(3);try{await fs.copyFile(f.db.attachments[0].storagePath,f.db.attachments[2].storagePath);let calls=0;const service=new InvoiceService(f.store,f.dir,{worker,model:async()=>{calls++;return {content:JSON.stringify({invoices:[payload()]})};}});const j=await service.create(f.user,["a0","a1","a2"],"deduplicate-request");const done=await terminal(f,j.id);assert.equal(calls,2);assert.equal(invoiceStats(done).invoices,1);assert.equal(invoiceStats(done).duplicates,2);assert.equal(done.items[2].status,"duplicate");}finally{await fs.rm(f.dir,{recursive:true,force:true});}
 });
-test("the exported workbook keeps the exact eight-column template, text identifiers, styles and formulas",async()=>{
- const f=await fixture(1);try{const service=new InvoiceService(f.store,f.dir,{worker,model:async()=>({content:JSON.stringify({invoices:[payload("00123456789012345678",{seller:'=HYPERLINK("https://invalid")'})]})})});const j=await terminal(f,(await service.create(f.user,["a0"],"workbook-request")).id);const bytes=await buildInvoiceWorkbook(j);const wb=XLSX.read(bytes,{type:"buffer",cellFormula:true,cellStyles:true});assert.deepEqual(wb.SheetNames,["发票明细"]);const s=wb.Sheets["发票明细"];assert.deepEqual(Array.from({length:8},(_,i)=>s[`${String.fromCharCode(65+i)}5`].v),invoiceHeaders);assert.equal(s.D6.t,"s");assert.equal(s.D6.v,"00123456789012345678");assert.equal(s.B6.t,"s");assert.equal(s.B6.f,undefined);assert.equal(s.E6.v,100);assert.equal(s.G7.v,106);assert.match(s.G7.f,/SUM\(G6:G6\)/);assert.equal(s.E3.v,1);const z=await JSZip.loadAsync(bytes),template=await JSZip.loadAsync(await fs.readFile(new URL("./assets/invoice-summary-template.xlsx",import.meta.url)));assert.equal(await z.file("xl/styles.xml")!.async("string"),await template.file("xl/styles.xml")!.async("string"));const xml=await z.file("xl/worksheets/sheet1.xml")!.async("string");assert.match(xml,/ySplit="5"/);assert.match(xml,/width="45"/);assert.ok(!(await z.file("xl/sharedStrings.xml")!.async("string")).includes("杭州"));await fs.mkdir("output/invoice-test",{recursive:true});await fs.writeFile("output/invoice-test/export.xlsx",bytes);}finally{await fs.rm(f.dir,{recursive:true,force:true});}
+test("content details keep printed order, repeated items and signs, with incomplete items flagged", () => {
+  const lines = ["*纸制品*纸箱 规格：A4 数量：2箱", "*纸制品*纸箱 规格：A4 数量：2箱", "折扣 金额：-2.00"];
+  const row = normalizeInvoiceRow(payload("008", {contentDetails: lines}));
+  assert.equal(row.contentDetails, lines.join("\n"));
+  assert.deepEqual(row.warnings, []);
+  assert.equal(normalizeInvoiceRow(payload("009", {contentDetails: " 第一项\r\n\n 第二项 "})).contentDetails, "第一项\n第二项");
+  for (const contentDetails of [undefined, null, [], [null], " ", ["详见清单"], [{junk: "x"}, "货物"]]) {
+    const result = normalizeInvoiceRow(payload("010", {contentDetails}));
+    assert.ok(result.warnings.some(w => w.includes("开票内容明细")));
+    assert.doesNotMatch(result.contentDetails!, /\[object Object\]|null/);
+    assert.equal(result.total, 10600);
+  }
 });
+
+test("export appends wrapped details to the original eight columns, keeping text identifiers, styles and formulas", async () => {
+  const f = await fixture(1);
+  try {
+    const lines = ['=HYPERLINK("https://invalid")', "*办公用品*彩纸 A&B <测试> $&", "*办公用品*铅笔 数量：3支"];
+    const service = new InvoiceService(f.store, f.dir, {
+      worker,
+      model: async (_model, messages) => {
+        assert.match(messages.at(-1)!.content, /contentDetails/);
+        return {content: JSON.stringify({invoices: [payload("00123456789012345678", {
+          seller: '=HYPERLINK("https://invalid")', contentDetails: lines, remark: "核对原件",
+        })]})};
+      },
+    });
+    const job = await terminal(f, (await service.create(f.user, ["a0"], "workbook-request")).id);
+    const bytes = await buildInvoiceWorkbook(job);
+    const wb = XLSX.read(bytes, {type: "buffer", cellFormula: true, cellStyles: true});
+    assert.deepEqual(wb.SheetNames, ["发票明细"]);
+    const s = wb.Sheets["发票明细"];
+    assert.deepEqual(Array.from({length: 9}, (_, i) => s[`${String.fromCharCode(65 + i)}5`].v), invoiceHeaders);
+    assert.equal(s.D6.t, "s");
+    assert.equal(s.D6.v, "00123456789012345678");
+    assert.equal(s.B6.t, "s");
+    assert.equal(s.B6.f, undefined);
+    assert.equal(s.E6.v, 100);
+    assert.equal(s.G7.v, 106);
+    assert.match(s.G7.f, /SUM\(G6:G6\)/);
+    assert.equal(s.E3.v, 1);
+    assert.match(s.H6.v, /^核对原件；来源：/);
+    assert.equal(s.I5.v, "开票内容明细");
+    assert.equal(s.I6.t, "s");
+    assert.equal(s.I6.f, undefined);
+    assert.equal(s.I6.v, lines.join("\n"));
+    const z = await JSZip.loadAsync(bytes);
+    const template = await JSZip.loadAsync(await fs.readFile(new URL("./assets/invoice-summary-template.xlsx", import.meta.url)));
+    assert.equal(await z.file("xl/styles.xml")!.async("string"), await template.file("xl/styles.xml")!.async("string"));
+    const xml = await z.file("xl/worksheets/sheet1.xml")!.async("string");
+    assert.match(xml, /ySplit="5"/);
+    assert.match(xml, /width="45"/);
+    assert.match(xml, /dimension ref="A1:I9"/);
+    assert.match(xml, /<col min="9" max="9" width="64"/);
+    assert.match(xml, /<c r="I6" s="7" t="inlineStr"/);
+    assert.ok(Number(xml.match(/<row r="6" ht="([\d.]+)"/)?.[1]) > 45);
+    assert.ok(!(await z.file("xl/sharedStrings.xml")!.async("string")).includes("杭州"));
+    await fs.mkdir("output/invoice-test", {recursive: true});
+    await fs.writeFile("output/invoice-test/export.xlsx", bytes);
+  } finally {
+    await fs.rm(f.dir, {recursive: true, force: true});
+  }
+});
+
+test("historical jobs export blank detail cells and accept multiline corrections without rerunning paid work", async () => {
+  const f = await fixture(1);
+  try {
+    let calls = 0;
+    const service = new InvoiceService(f.store, f.dir, {worker, model: async () => {
+      calls++;
+      return {content: JSON.stringify({invoices: [payload("001"), payload("002", {contentDetails: []})]})};
+    }});
+    const job = await terminal(f, (await service.create(f.user, ["a0"], "old-content-request")).id);
+    const first = f.db.invoiceJobs![0].items[0].units[0].rows[0];
+    delete first.contentDetails;
+    await service.recover();
+    const recovered = await service.get(f.user, job.id);
+    const old = XLSX.read(await buildInvoiceWorkbook(recovered), {type: "buffer"}).Sheets["发票明细"];
+    assert.equal(old.I6?.v, undefined);
+    assert.equal(old.I7?.v, undefined);
+    assert.match(old.H7.v, /待核对：.*开票内容明细/);
+    assert.equal(old.G3.v, 212);
+    await assert.rejects(service.edit(f.user, job.id, first.id, {contentDetails: ["不是文本"]}, recovered.revision), /文本/);
+    await assert.rejects(service.edit(f.user, job.id, first.id, {contentDetails: "票".repeat(12001)}, recovered.revision), /过长/);
+    const details = "办公耗材\n" + "稿纸".repeat(600);
+    const edited = await service.edit(f.user, job.id, first.id, {contentDetails: details}, recovered.revision);
+    const saved = await service.edit(f.user, job.id, first.id, {remark: "已补录"}, edited.revision);
+    const sheet = XLSX.read(await buildInvoiceWorkbook(saved), {type: "buffer"}).Sheets["发票明细"];
+    assert.equal(sheet.I6.v, details);
+    assert.equal(sheet.I7?.v, undefined);
+    assert.equal(sheet.G3.v, 212);
+    assert.equal(sheet.E3.v, 2);
+    assert.equal(calls, 1);
+  } finally {
+    await fs.rm(f.dir, {recursive: true, force: true});
+  }
+});
+
 test("failed files stay visible in the same-format export and incomplete grand totals stay blank",async()=>{
  const f=await fixture(2);try{const service=new InvoiceService(f.store,f.dir,{worker,model:async(_m,msg)=>{if(msg.at(-1)!.content.includes("source-1"))throw Error("cannot read");return {content:JSON.stringify({invoices:[payload()]})};}});const job=await terminal(f,(await service.create(f.user,["a0","a1"],"incomplete-request")).id);const w=XLSX.read(await buildInvoiceWorkbook(job),{type:"buffer"}).Sheets["发票明细"];assert.equal(w.E3.v,1);assert.match(w.H7.v,/未识别/);assert.ok(w.G3.v===""||w.G3.v===undefined);assert.match(w.H8.v,/总额留空/);}finally{await fs.rm(f.dir,{recursive:true,force:true});}
 });

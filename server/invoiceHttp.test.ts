@@ -12,9 +12,9 @@ import * as XLSX from "xlsx";
 import sharp from "sharp";
 import {signToken} from "./security.js";
 
-test("HTTP batch uploads expand archives, pass actual image data, persist private results and export the exact template",async()=>{
+test("HTTP batch uploads expand archives, pass actual image data, persist private results and export itemized invoice content",async()=>{
  const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),".."),dir=await fs.mkdtemp(path.join(os.tmpdir(),"gplan-invoice-http-"));let calls=0,imageCalls=0;
- const upstream=http.createServer(async(req,res)=>{const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const body=JSON.parse(Buffer.concat(chunks).toString());calls++;if(body.messages.some((m:{content:unknown})=>Array.isArray(m.content)&&m.content.some((x:{type:string;image_url?:{url:string}})=>x.type==="image_url"&&x.image_url?.url.startsWith("data:image/png;base64,"))))imageCalls++;res.setHeader("Content-Type","application/json");res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({invoices:[{seller:"HTTP测试销货方",buyer:"HTTP测试购买方",date:"2026-11-09",number:"00123456789012345678",code:"",net:"100.00",tax:"6.00",total:"106.00",currency:"CNY",remark:""}]})}}],usage:{prompt_tokens:10,completion_tokens:10,total_tokens:20}}));});
+ const upstream=http.createServer(async(req,res)=>{const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const body=JSON.parse(Buffer.concat(chunks).toString());calls++;if(body.messages.some((m:{content:unknown})=>Array.isArray(m.content)&&m.content.some((x:{type:string;image_url?:{url:string}})=>x.type==="image_url"&&x.image_url?.url.startsWith("data:image/png;base64,"))))imageCalls++;res.setHeader("Content-Type","application/json");res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({invoices:[{seller:"HTTP测试销货方",buyer:"HTTP测试购买方",date:"2026-11-09",number:"00123456789012345678",code:"",net:"100.00",tax:"6.00",total:"106.00",currency:"CNY",remark:"",contentDetails:["*办公用品*便签纸 数量：3包","*办公用品*档案袋 数量：2袋"]}]})}}],usage:{prompt_tokens:10,completion_tokens:10,total_tokens:20}}));});
  await new Promise<void>(r=>upstream.listen(0,"127.0.0.1",r));
  const port=await new Promise<number>(r=>{const server=net.createServer();server.listen(0,"127.0.0.1",()=>{const p=(server.address() as net.AddressInfo).port;server.close(()=>r(p));});});
  const at=new Date().toISOString(),users=[{id:"admin",role:"admin"},{id:"operator",role:"user"},{id:"peer",role:"user"}].map(u=>({...u,companyId:"co",username:u.id,enabled:true,passwordHash:"",createdAt:at}));
@@ -37,7 +37,17 @@ test("HTTP batch uploads expand archives, pass actual image data, persist privat
   assert.notEqual((await request(`/attachments/${files[0].id}`,"DELETE")).status,200);
   const exported=await request(`/invoices/jobs/${id}/download`);assert.equal(exported.status,200);assert.match(exported.headers.get("content-type")!,/spreadsheetml/);const wb=XLSX.read(Buffer.from(await exported.arrayBuffer()),{type:"buffer"});assert.deepEqual(wb.SheetNames,["发票明细"]);assert.equal(wb.Sheets["发票明细"].D6.v,"00123456789012345678");assert.equal(wb.Sheets["发票明细"].E3.v,1);assert.equal(wb.Sheets["发票明细"].G3.v,106);assert.match(wb.Sheets["发票明细"].G7.f!,/SUM\(G6:G6\)/);assert.doesNotMatch(XLSX.utils.sheet_to_csv(wb.Sheets["发票明细"]),/\.DS_Store|Thumbs\.db|未识别/);
   const row=job.items.flatMap((i:any)=>i.units.flatMap((u:any)=>u.rows)).find((r:any)=>!r.duplicateOf);
-  const edit=await request(`/invoices/jobs/${id}/rows/${row.id}`,"PATCH",{row:{remark:"人工核对通过"},expectedRevision:job.revision});assert.equal(edit.status,200);const readback=(await(await request(`/invoices/jobs/${id}`)).json()).job;assert.ok(readback.items.some((i:any)=>i.units.some((u:any)=>u.rows.some((r:any)=>r.remark==="人工核对通过"))));
+  const details = "*办公用品*便签纸 数量：3包\n*办公用品*档案袋 数量：2袋";
+  assert.equal(wb.Sheets["发票明细"].I6.v, details);
+  assert.equal(row.contentDetails, details);
+  const corrected = details.replace("3包", "2包");
+  const edit=await request(`/invoices/jobs/${id}/rows/${row.id}`,"PATCH",{row:{remark:"人工核对通过",contentDetails:corrected},expectedRevision:job.revision});assert.equal(edit.status,200);const readback=(await(await request(`/invoices/jobs/${id}`)).json()).job;assert.ok(readback.items.some((i:any)=>i.units.some((u:any)=>u.rows.some((r:any)=>r.remark==="人工核对通过" && r.contentDetails===corrected))));
+  const revised = await request(`/invoices/jobs/${id}/download`);
+  const sheet = XLSX.read(Buffer.from(await revised.arrayBuffer()), {type:"buffer"}).Sheets["发票明细"];
+  assert.equal(sheet.I6.v, corrected);
+  assert.match(sheet.H6.v, /人工核对通过/);
+  assert.equal(sheet.G3.v, 106);
+  assert.equal(calls, 2);
   const saved=JSON.parse(await fs.readFile(path.join(dir,"data/db.json"),"utf8"));assert.equal(saved.invoiceJobs.length,1);assert.ok(saved.attachments.every((a:any)=>a.invoiceUpload));
  }finally{child.kill("SIGTERM");await new Promise(r=>setTimeout(r,100));child.kill("SIGKILL");await new Promise<void>(r=>upstream.close(()=>r()));await fs.rm(dir,{recursive:true,force:true});}
 });

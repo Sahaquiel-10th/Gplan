@@ -33,6 +33,7 @@ jobs:
       - run: npm run test:commerce
       - run: npm run test:review-replies
       - run: npm run test:invoices
+      - run: npm run test:desktop
       - run: npm run build
 
   deploy:

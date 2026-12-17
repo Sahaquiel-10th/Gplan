@@ -1182,6 +1182,10 @@ label.composer-tool {
 }
 
 .account-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 18px;
   padding: 8px 26px 32px;
 }
 
@@ -1208,6 +1212,64 @@ label.composer-tool {
 .account-panel .primary {
   width: fit-content;
   min-width: 120px;
+  margin-top: 0;
+}
+
+.desktop-shortcut {
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.desktop-shortcut p {
+  color: #454b55;
+}
+
+.desktop-shortcut small {
+  font-size: 13px;
+  color: #5f6977;
+}
+
+.shortcut-file,
+.shortcut-revoke {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.shortcut-file {
+  padding: 12px;
+  background: #f5f8fc;
+  border-radius: 8px;
+}
+
+.shortcut-file > div {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  overflow-wrap: anywhere;
+}
+
+.shortcut-file select {
+  width: auto;
+  padding: 7px;
+}
+
+.shortcut-revoke {
+  justify-content: space-between;
+  border-top: 1px solid #e5e8ed;
+  padding-top: 8px;
+  color: #5f6977;
+  font-size: 13px;
+}
+
+.shortcut-revoke .ghost {
+  color: #ad3434;
+  flex-shrink: 0;
+}
+
+.desktop-shortcut :is(.notice, .error) {
+  margin: 0;
 }
 
 .admin-page {
