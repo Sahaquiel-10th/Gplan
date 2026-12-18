@@ -4,7 +4,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { ComputerOverview, ComputerStatus, ComputerTask } from "../shared/computer";
 import { ComputerDialog, DeviceSettings, type ComputerApi } from "./ComputerSettings";
-import { Installer, updateVersion } from "./ComputerInstall";
+import { Installer, deviceStatus, updateVersion } from "./ComputerInstall";
 import "./computer.css";
 
 export { ComputerModels } from "./ComputerSettings";
@@ -166,7 +166,7 @@ export function ComputerWorkspace({ api, userId, username, initialText, onBack, 
         if (dialog === "devices" || !next.devices.some(d => d.online && (!deviceId || d.id === deviceId))) delay = 3000;
         setSyncError("");
         setModelId(id => id || next.defaultModelId || next.models[0]?.id || "");
-        setDeviceId(id => id || next.devices.find(d => d.online)?.id || next.devices[0]?.id || "");
+        setDeviceId(id => id || next.devices.find(d => d.online)?.id || next.devices.find(d => d.preparing)?.id || next.devices[0]?.id || "");
       } catch (e) {
         if (!signal.aborted) setSyncError(e instanceof Error ? e.message : "设备列表更新失败");
       }
@@ -252,9 +252,11 @@ export function ComputerWorkspace({ api, userId, username, initialText, onBack, 
   const active = task && live(task.status);
   const pending = task?.status === "awaiting_approval";
   const canEdit = !taskId || Boolean(task?.canContinue);
+  const preparing = device?.preparing && !device.online;
   const blocked = !data ? "正在检查设备…" :
     !data.devices.length ? "先配对一台电脑" :
     !device ? "请选择执行电脑" :
+    preparing ? "可以先输入任务，电脑在线后再发送" :
     !device.online ? "电脑离线，请确认电脑已开机联网" :
     task && device.folder !== task.folder ? "工作文件夹已变更，请新建任务" :
     !model ? (data.models.length && !taskId ? "请重新选择执行模型" : "执行模型不可用，请联系管理员") :
@@ -344,17 +346,24 @@ export function ComputerWorkspace({ api, userId, username, initialText, onBack, 
           <div className="pc-start">
             <img src="/brand/xiaoxiang-mark.png" width={48} height={48} alt="" />
             {!data ? <p>{syncError ? "未能读取设备和模型，请重试。" : "正在检查设备…"}</p>
-              : pairedId && deviceId === pairedId && !device?.online ? (
+              : preparing ? (
+                <>
+                  <h2>已绑定，正在准备运行组件</h2>
+                  <p role="status">请保持「{device.name}」联网，并让小象电脑助手继续运行。首次下载约 200 MB，完成后这里会自动更新。</p>
+                  <p>如果下载中断，请在这台 Mac 上重新打开启动器，无需再次绑定。</p>
+                  <button type="button" className="pc-link" onClick={refresh}><RefreshCw size={15} />重新检查连接</button>
+                </>
+              ) : pairedId && deviceId === pairedId && !device?.online ? (
                 <>
                   <h2>已绑定，正在等待电脑连接</h2>
                   <p role="status">请保持工作电脑开机联网，并打开「小象电脑助手」。连接后这里会自动更新。</p>
-                  <button type="button" className="pc-link" onClick={() => setPairedId("")}>查看安装和连接帮助</button>
+                  <button type="button" className="pc-link" onClick={() => setPairedId("")}>查看连接帮助</button>
                 </>
               ) : !data.devices.length || (device && !device.online) ? (
                 <>
                   <h2>{device ? "工作电脑离线" : "把工作电脑接入小象"}</h2>
                   <p>{device ? `请确认「${device.name}」已开机联网，打开「小象电脑助手」等待重连。`
-                    : "首次使用请在工作电脑安装小象电脑助手，以后直接在网页里发任务。"}</p>
+                    : "首次使用请在工作电脑启用小象电脑助手，以后直接在网页里发任务。"}</p>
                   <Installer data={data} device={device} onPair={() => setDialog("devices")} />
                 </>
               ) : (
@@ -380,7 +389,7 @@ export function ComputerWorkspace({ api, userId, username, initialText, onBack, 
             <>
               <select aria-label="执行电脑" value={device?.id || ""} disabled={!!working || !data?.devices.length} onChange={e => setDeviceId(e.target.value)}>
                 {!device && <option value="">选择电脑</option>}
-                {data?.devices.map(d => <option key={d.id} value={d.id}>{d.name} · {d.online ? "在线" : "离线"}</option>)}
+                {data?.devices.map(d => <option key={d.id} value={d.id}>{d.name} · {deviceStatus(d)}</option>)}
               </select>
               <select aria-label="电脑执行模型" value={model?.id || ""} disabled={!!working || !data?.models.length} onChange={e => setModelId(e.target.value)}>
                 {!model && <option value="">执行模型</option>}
@@ -389,7 +398,7 @@ export function ComputerWorkspace({ api, userId, username, initialText, onBack, 
             </>
           ) : (
             <>
-              <small>{task?.deviceName} {task && (device?.online ? "· 在线" : "· 未连接")} {task && ` · ${task.modelName}`}</small>
+              <small>{task?.deviceName} {task && `· ${device ? deviceStatus(device) : "未连接"}`} {task && ` · ${task.modelName}`}</small>
               {active && !pending && (
                 <button className="danger" disabled={!!working || task?.status === "stopping"} onClick={() => void action("stop")}>
                   <CircleStop size={16} />{task?.status === "stopping" || working === "stop" ? "正在停止…" : "停止执行"}

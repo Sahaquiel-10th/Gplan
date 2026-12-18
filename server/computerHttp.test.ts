@@ -1,8 +1,8 @@
 import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -14,7 +14,7 @@ import type { Database, User } from "./types.js";
 import type { ComputerTask } from "../shared/computer.js";
 
 // Deliberately do not import the production database, session secrets or .env.
-async function fixture(ctx: TestContext) {
+async function fixture(ctx: TestContext, mac = false) {
   const root = mkdtempSync(join(tmpdir(), "gplan-http-"));
   ctx.after(() => rmSync(root, { recursive: true, force: true }));
   const enrollmentKey = randomBytes(32).toString("base64url");
@@ -27,12 +27,19 @@ async function fixture(ctx: TestContext) {
   const app = express();
   const calls: Array<{ input: Array<{type: string; output?: string}> }> = [];
   const cookie = randomBytes(32).toString("hex");
+  const folder = join(root, "storage", "installers", "1.1.0");
+  const assets = mac ? ["Xiaoxiang-Launcher-darwin-arm64.zip","Xiaoxiang-Runtime-darwin-arm64.zip"].map(filename => {
+    mkdirSync(folder,{ recursive:true });
+    writeFileSync(join(folder,filename),filename);
+    return { platform:"darwin" as const, arch:"arm64" as const, version:"1.1.0", filename, bytes:filename.length,
+      sha256:createHash("sha256").update(filename).digest("hex") };
+  }) : [];
   const routes = computerRoutes({ read: async () => db, mutate: async fn => fn(db) }, (req, res, next) => {
     if (req.headers.cookie !== cookie) return void res.sendStatus(401);
     req.user = employee;
     next();
   }, {
-    directory: join(root, "storage"), enrollmentKey,
+    directory: join(root, "storage"), enrollmentKey, assets,
     fetchImpl: async (url, init) => {
       assert.equal(String(url), "https://example.invalid/v1/responses");
       assert.equal(new Headers(init?.headers).get("authorization"), "Bearer " + apiKey);
@@ -90,7 +97,7 @@ async function fixture(ctx: TestContext) {
     return JSON.parse(value);
   }
   await api("/models", {modelIds:["m1"],defaultModelId:"m1"});
-  return {root, enrollmentKey, origin, api, db, calls};
+  return {root, enrollmentKey, origin, api, db, calls,cookie};
 }
 
 test("web, machine and gateway endpoints require distinct credentials and same-origin browser mutations", async ctx => {
@@ -185,7 +192,7 @@ test("real helper and CLI, local mock provider: pair, reject, approve, create, r
   const {pairingCode} = JSON.parse(line);
   const {device} = await api("/pair/preview",{code:pairingCode});
   assert.equal(device.folder,realpathSync.native(folder));
-  assert.equal(device.version, "1.0.0");
+  assert.equal(device.version, process.platform === "darwin" ? "1.1.0" : "1.0.0");
   const result = await api("/pair",{code:pairingCode,deviceId:device.id});
   assert.equal(result.deviceId,device.id);
   await until(async () => (await api("")).devices[0]?.online);
@@ -224,4 +231,40 @@ test("real helper and CLI, local mock provider: pair, reject, approve, create, r
   await api(path + "/stop", {});
   const stopped = await terminal(path);
   assert.equal(stopped.status,"cancelled",JSON.stringify(stopped.events));
+});
+
+test("Mac launcher must bind before accessing its runtime and cannot accept a job by checking setup", async ctx => {
+  const {api,origin,cookie} = await fixture(ctx,true);
+  const base = origin + "/api/computer";
+  const input = {name:"Mac",platform:"darwin",folder:"/Users/demo/小象工作",version:"1.1.0"};
+  const {deviceToken,deviceId,pairingCode:code} = await api("/agent/bootstrap",input);
+  const headers = {authorization:"Bearer " + deviceToken};
+  const runtime = "/1.1.0/Xiaoxiang-Runtime-darwin-arm64.zip";
+  const setup = async () => (await fetch(base+"/agent/setup",{method:"POST",body:"{}",headers:{...headers,"content-type":"application/json"}})).json();
+  const download = () => fetch(base+"/agent/runtime"+runtime,{headers});
+  assert.deepEqual(await setup(),{paired:false,online:false});
+  assert.equal((await download()).status,403);
+  assert.equal((await fetch(base+"/agent/runtime"+runtime,{headers:{cookie}})).status,401);
+  await api("/pair",{code,deviceId});
+  assert.deepEqual(await setup(),{paired:true,online:false});
+  const catalog = await until(async () => {const view=await api("");return view.installers.length ? view : null;});
+  assert.equal(catalog.installers.length,1);
+  const [launcher]=catalog.installers;
+  assert.equal(launcher.filename,"Xiaoxiang-Launcher-darwin-arm64.zip");
+  assert.equal(catalog.devices[0].preparing,true);
+  assert.equal(catalog.devices[0].online,false);
+  assert.equal(await (await fetch(origin+launcher.url,{headers:{cookie}})).text(),launcher.filename);
+  await api("/installers"+runtime,undefined,404);
+  assert.equal(await (await download()).text(),runtime.split("/").pop());
+  const task={instruction:"test",deviceId,modelId:"m1",requestId:randomUUID()};
+  await api("/tasks",task,409);
+  const poll=()=>fetch(base+"/agent/poll",{method:"POST",headers:{...headers,"content-type":"application/json"},body:'{"version":"1.1.0"}'}).then(r=>r.json());
+  assert.deepEqual(await poll(),{paired:true});
+  assert.equal((await api("")).devices[0].preparing,false);
+  const added=await api("/tasks",task);
+  await api("/tasks/"+added.task.id+"/decision",{decision:"accept"});
+  assert.deepEqual(await setup(),{paired:true,online:true});
+  assert.equal((await poll()).command.type,"start");
+  assert.equal((await fetch(base+"/devices/"+deviceId,{method:"DELETE",headers:{cookie}})).status,200);
+  assert.equal((await download()).status,401);
 });

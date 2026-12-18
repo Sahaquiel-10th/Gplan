@@ -1,12 +1,12 @@
 import { Router, type Request, type RequestHandler } from "express";
 import type { Store } from "./db.js";
 import type { Database, User } from "./types.js";
-import { computerInstallers } from "./computerInstallers.js";
-import { uid } from "./security.js";
+import { computerInstallers, type Asset } from "./computerInstallers.js";
+import { hashToken, uid } from "./security.js";
 import { createComputerGateway } from "./computerGateway.js";
 import { ComputerError, ComputerTasks } from "./computerTasks.js";
 
-type Options = { directory: string; selfService?: boolean; enrollmentKey?: string; clock?: () => number; fetchImpl?: typeof fetch };
+type Options = { directory: string; assets?: Asset[]; selfService?: boolean; enrollmentKey?: string; clock?: () => number; fetchImpl?: typeof fetch };
 function bearer(req: Request) {
   return /^Bearer ([^\s]{1,512})$/.exec(req.headers.authorization || "")?.[1] || "";
 }
@@ -84,8 +84,28 @@ export function computerRoutes(store: Store, login: RequestHandler, options: Opt
   }));
   router.post("/agent/poll", handle((req, db) => tasks.poll(db, bearer(req), req.body)));
   router.post("/agent/events", handle((req, db) => tasks.report(db, bearer(req), req.body)));
+  const installers = computerInstallers(options.directory, options.selfService !== false, options.assets);
+  router.post("/agent/setup", handle((req, db) => {
+    const key = bearer(req);
+    if (!key) throw new ComputerError("需要设备授权", 401);
+    return tasks.setup(db, key);
+  }));
+  router.get("/agent/runtime/:version/:filename", async (req, res, next) => {
+    try {
+      const db = await store.read();
+      tasks.sweep(db);
+      const token = bearer(req);
+      tasks.setup(db, token, true);
+      limit("runtime:" + hashToken(token), 12);
+      await installers.ready;
+      tasks.setup(await store.read(), token, true);
+      installers.runtime(req, res, next);
+    } catch (e) {
+      if (e instanceof ComputerError) res.status(e.status).json({error: e.message});
+      else res.status(503).json({error: "运行组件暂不可用，请稍后重试。"});
+    }
+  });
   router.use(login);
-  const installers = computerInstallers(options.directory, options.selfService !== false);
   router.get("/installers/:version/:filename", installers.download);
   router.get("/", handle((_req, db, user) => ({ ...tasks.overview(db, user), installers: installers.list() })));
   router.post("/pair/preview", handle((req, _db, user) => {

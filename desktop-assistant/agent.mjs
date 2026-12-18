@@ -8,7 +8,7 @@ import { readConfig, readJSON, saveJSON, privateDir } from './config.mjs'
 import { runTurn, validCommand } from './codex.mjs'
 
 process.umask(0o077)
-const version = '1.0.0'
+const version = process.platform === 'darwin' ? '1.1.0' : '1.0.0'
 
 class Problem extends Error {}
 class HttpError extends Error {

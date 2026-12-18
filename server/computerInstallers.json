@@ -10,9 +10,17 @@
   {
     "platform": "darwin",
     "arch": "arm64",
-    "version": "1.0.0",
-    "filename": "Xiaoxiang-Setup-darwin-arm64.pkg",
-    "bytes": 191242794,
-    "sha256": "33690e6f61a5e126e4ee0ef889f41525b6cef0beacf0ac89a850cfb6634f21b4"
+    "version": "1.1.0",
+    "filename": "Xiaoxiang-Launcher-darwin-arm64.zip",
+    "bytes": 806752,
+    "sha256": "2cf71d63975854538c0e9d66f6e3be9d1e2d1a87209068dd736e75b668ef92c9"
+  },
+  {
+    "platform": "darwin",
+    "arch": "arm64",
+    "version": "1.1.0",
+    "filename": "Xiaoxiang-Runtime-darwin-arm64.zip",
+    "bytes": 190513155,
+    "sha256": "9ad0963e0abafc3dcd92aa4573297c5ce7046696fadbfdeab8372a5768ddafbf"
   }
 ]

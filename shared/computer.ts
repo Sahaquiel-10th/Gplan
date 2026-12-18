@@ -5,6 +5,7 @@ export interface ComputerDevice {
   folder: string;
   online: boolean;
   version?: string;
+  preparing?: boolean;
   lastSeenAt: string;
 }
 

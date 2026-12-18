@@ -23,6 +23,8 @@ struct Agent {
     var files: URL { app.appendingPathComponent("Contents/Resources/assistant") }
     var work: URL { home.appendingPathComponent("小象工作") }
     var state: URL { home.appendingPathComponent("Library/Application Support/XiaoxiangAssistant/device") }
+    var components: URL { state.appendingPathComponent("components") }
+    var runtime: URL { components.appendingPathComponent("1.1.0/runtime") }
     var config: URL { state.appendingPathComponent("config.json") }
     var plist: URL { home.appendingPathComponent("Library/LaunchAgents/\(label).plist") }
     var manual: URL { state.appendingPathComponent("manual-start") }
@@ -88,13 +90,80 @@ struct Agent {
         try remove(stop)
     }
 
+    // Called only after the user has accepted the scope, setup and login preference.
+    func prepareDirectories() throws {
+        try checkState()
+        try directory(state)
+        try fs.setAttributes([.posixPermissions: 0o700], ofItemAtPath: state.path)
+        try directory(components)
+        try directory(work)
+        try directory(app.deletingLastPathComponent())
+        guard work.resolvingSymlinksInPath().path == work.path,
+              components.resolvingSymlinksInPath().path == components.path else {
+            throw AssistantError.error("请在当前用户的本机目录启用助手。")
+        }
+    }
+
+    // Preserve the original attributes (including any quarantine metadata).
+    // Stage, validate and swap on the same volume, like the ONE resident launcher.
+    func activate(source: URL, login: Bool, validate: (URL) throws -> Void) throws {
+        try checkState()
+        guard !exists(state.appendingPathComponent("progress.json")) else {
+            throw AssistantError.error("有尚未结束的电脑任务，请先在工作台核对结果，再重新打开启动器。")
+        }
+        try validate(source)
+        let different = source.resolvingSymlinksInPath().path != app.path
+        if different && exists(app) {
+            guard Bundle(url: app)?.bundleIdentifier == "cn.miwuj.xiaoxiang.assistant.manager" else {
+                throw AssistantError.error("个人应用程序中存在同名文件，已保留原文件，请联系管理员。")
+            }
+        }
+        let incoming = app.deletingLastPathComponent().appendingPathComponent(".xx-新-" + UUID().uuidString + ".app")
+        let backup = app.deletingLastPathComponent().appendingPathComponent(".xx-旧-" + UUID().uuidString + ".app")
+        defer { try? remove(incoming) }
+        if different {
+            try fs.copyItem(at: source, to: incoming)
+            try validate(incoming)
+        }
+        let saved = try [config, plist, manual].map { url -> (URL, Data?) in
+            (url, exists(url) ? try Data(contentsOf: url) : nil)
+        }
+        let wasLoaded = loaded()
+        try quit()
+        var backedUp = false, replaced = false
+        do {
+            if different {
+                if exists(app) {
+                    try fs.moveItem(at: app, to: backup)
+                    backedUp = true
+                }
+                try fs.moveItem(at: incoming, to: app)
+                replaced = true
+                try validate(app)
+            }
+            if login { try remove(manual) } else { try Data().write(to: manual, options: .atomic) }
+            try install()
+            if backedUp { try? trash(backup) }
+        } catch {
+            try? quit()
+            if replaced { try? remove(app) }
+            if backedUp { try? fs.moveItem(at: backup, to: app) }
+            for (url, content) in saved {
+                if let data = content { try? data.write(to: url, options: .atomic) }
+                else { try? remove(url) }
+            }
+            if wasLoaded && exists(plist) { _ = try? control(["bootstrap", domain, plist.path]) }
+            throw error
+        }
+    }
+
     func install(showCode: Bool = false) throws {
         try checkState()
-        let node = files.appendingPathComponent("runtime/node")
-        let codex = files.appendingPathComponent("runtime/bin/codex")
+        let node = runtime.appendingPathComponent("node")
+        let codex = runtime.appendingPathComponent("bin/codex")
         let entry = files.appendingPathComponent("agent.mjs")
         guard fs.isExecutableFile(atPath: node.path), fs.isExecutableFile(atPath: codex.path), exists(entry) else {
-            throw AssistantError.error("助手文件不完整，请重新下载安装包。")
+            throw AssistantError.error("助手文件不完整，请重新打开小象启动器。")
         }
         try directory(work)
         try directory(state)
@@ -127,7 +196,7 @@ struct Agent {
     }
 
     private func writeJob() throws {
-        let node = files.appendingPathComponent("runtime/node")
+        let node = runtime.appendingPathComponent("node")
         let entry = files.appendingPathComponent("agent.mjs")
         let job: [String: Any] = [
             "Label": label, "ProgramArguments": [node.path, entry.path, "--config", config.path],
@@ -149,7 +218,7 @@ struct Agent {
         try quit()
         try remove(plist)
         // Do not touch work files, personal ~/.codex or other managed profiles.
-        if exists(config) { try trash(state) }
+        if exists(state) { try trash(state) }
         try trash(app)
     }
 }

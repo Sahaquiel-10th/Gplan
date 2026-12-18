@@ -52,6 +52,7 @@ export class ComputerTasks {
   private continued = new Set<string>();
   private writeFailed = false;
   private seen = new Map<string, number>();
+  private preparingUntil = new Map<string, number>();
   private dirty = new Set<string>();
   private lastFlush = 0;
   private get statePath() { return path.join(this.dir, "devices.json"); }
@@ -174,6 +175,15 @@ export class ComputerTasks {
     requireThat(d && (!d.owner || db.users.some(u => bound(u, d.owner))), "电脑连接已失效，请重新配对", 401);
     return d;
   }
+  // Observing setup cannot make a computer dispatchable or dequeue its first task.
+  setup(db: Database, credential: string, download = false) {
+    const d = this.device(db, credential);
+    requireThat(this.selfService && d.platform === "darwin", "当前设备不能使用 Mac 启动器", 403);
+    if (download) requireThat(d.owner, "请先登录工作台确认绑定", 403);
+    const online = this.online(d);
+    if (d.owner && !online) this.preparingUntil.set(d.id, this.clock() + 900_000);
+    return { paired: !!d.owner, online };
+  }
   renew(db: Database, credential: string) {
     const d = this.device(db, credential);
     requireThat(!d.owner, "这台电脑已配对", 409);
@@ -198,6 +208,7 @@ export class ComputerTasks {
       this.state.devices.push(d);
     }
     d.owner = ownerOf(user);
+    if (d.platform === "darwin" && d.version === "1.1.0") this.preparingUntil.set(d.id, this.clock() + 900_000);
     delete d.pairHash;
     this.persist();
     return d.id;
@@ -207,6 +218,7 @@ export class ComputerTasks {
     requireThat(device, "未找到电脑", 404);
     this.state.devices = this.state.devices.filter(x => x !== device);
     this.seen.delete(id);
+    this.preparingUntil.delete(id);
     this.persist();
     const t = this.openByDevice.get(id);
     if (t) this.finish(t, "failed", "电脑已解除绑定，请核对本机工作文件夹。");
@@ -239,6 +251,7 @@ export class ComputerTasks {
   overview(db: Database, user: User): ComputerOverview {
     const devices = this.state.devices.filter(d => bound(user, d.owner)).map(d => ({
       id: d.id, name: d.name, platform: d.platform, folder: d.folder, version: d.version, online: this.online(d),
+      preparing: (this.preparingUntil.get(d.id) || 0) > this.clock() && !this.online(d),
       lastSeenAt: this.seen.has(d.id) ? iso(this.seen.get(d.id)!) : ""
     }));
     const tasks = [...this.tasks.values()].filter(t => owns(user, t)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -310,6 +323,7 @@ export class ComputerTasks {
     const d = this.device(db, credential);
     if (!d.owner) return { paired: false };
     this.seen.set(d.id, this.clock());
+    this.preparingUntil.delete(d.id);
     if (typeof input.version === "string" && input.version.length <= 24 && /^\d+\.\d+\.\d+$/.test(input.version)) {
       d.version = input.version;
     }

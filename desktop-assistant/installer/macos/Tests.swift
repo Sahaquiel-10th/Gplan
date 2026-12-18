@@ -23,20 +23,28 @@ import Foundation
             moved.append(url.path)
             try fs.moveItem(at: url, to: base.appendingPathComponent("trash-" + url.lastPathComponent))
         })
-        try fs.createDirectory(at: agent.files.appendingPathComponent("runtime/bin"), withIntermediateDirectories: true)
-        for name in ["runtime/node", "runtime/bin/codex", "agent.mjs"] {
-            precondition(fs.createFile(atPath: agent.files.appendingPathComponent(name).path, contents: Data(), attributes: [.posixPermissions: 0o700]))
+        try agent.prepareDirectories()
+        let source = base.appendingPathComponent("试用版.app")
+        let entry = source.appendingPathComponent("Contents/Resources/assistant/agent.mjs")
+        try fs.createDirectory(at: entry.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fs.createDirectory(at: agent.runtime.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        for file in [agent.runtime.appendingPathComponent("node"), agent.runtime.appendingPathComponent("bin/codex"), entry] {
+            precondition(fs.createFile(atPath: file.path, contents: Data(), attributes: [.posixPermissions: 0o700]))
         }
+        let info = ["CFBundleIdentifier":"cn.miwuj.xiaoxiang.assistant.manager","CFBundlePackageType":"APPL"]
+        try PropertyListSerialization.data(fromPropertyList:info,format:.xml,options:0).write(to:source.appendingPathComponent("Contents/Info.plist"))
         func job() throws -> [String: Any] {
             try PropertyListSerialization.propertyList(from: Data(contentsOf: agent.plist), options: [], format: nil) as! [String: Any]
         }
-        try agent.install()
+        var checked = 0
+        try agent.activate(source:source,login:true) { _ in checked += 1 }
+        precondition(checked == 3 && fs.fileExists(atPath: entry.path))
         let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: agent.config)) as! [String: Any]
         precondition(saved["folder"] as? String == agent.work.path && saved["server"] as? String == "https://example.invalid")
-        precondition(saved["codex"] as? String == agent.files.appendingPathComponent("runtime/bin/codex").path)
+        precondition(saved["codex"] as? String == agent.runtime.appendingPathComponent("bin/codex").path)
         let job1 = try job()
         precondition(job1["KeepAlive"] == nil && job1["RunAtLoad"] as? Bool == true)
-        precondition(job1["ProgramArguments"] as? [String] == [agent.files.path + "/runtime/node", agent.files.path + "/agent.mjs", "--config", agent.config.path])
+        precondition(job1["ProgramArguments"] as? [String] == [agent.runtime.path + "/node", agent.files.path + "/agent.mjs", "--config", agent.config.path])
         let stateAttributes = try fs.attributesOfItem(atPath: agent.state.path)
         let settingsAttributes = try fs.attributesOfItem(atPath: agent.config.path)
         precondition(stateAttributes[.posixPermissions] as? Int == 0o700 && settingsAttributes[.posixPermissions] as? Int == 0o600)
@@ -45,6 +53,13 @@ import Foundation
         try Data("work".utf8).write(to: workFile)
         let binding = agent.state.appendingPathComponent("device.json")
         try Data("paired".utf8).write(to: binding)
+        do {
+            try agent.activate(source:source,login:false) { url in
+                if url.path == agent.app.path { throw AssistantError.error("simulated integrity failure") }
+            }
+            preconditionFailure("must reject an invalid resident")
+        } catch { precondition(fs.fileExists(atPath:agent.files.appendingPathComponent("agent.mjs").path)) }
+        precondition(loaded && agent.autoStart)
         try agent.setAutoStart(false)
         try agent.install()
         let job2 = try job()

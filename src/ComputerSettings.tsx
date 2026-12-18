@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Folder, Link2, Monitor, Save, Unlink, X } from "lucide-react";
-import { Installer, deviceOS, updateVersion } from "./ComputerInstall";
+import { Installer, deviceOS, deviceStatus, updateVersion } from "./ComputerInstall";
 import { isCode, normalizeCode } from "./computerPairing";
 import type { ComputerDevice, ComputerModel, ComputerModels as Settings, ComputerOverview } from "../shared/computer";
 
@@ -214,7 +214,7 @@ export function DeviceSettings({ data, api, username, pairCode, onChange }: {
           <Monitor size={18} />
           <div>
             <strong>{d.name}</strong>
-            <small>{deviceLabel(d)} · {d.online ? "在线" : "离线"} · {d.folder}</small>
+            <small>{deviceLabel(d)} · {deviceStatus(d)} · {d.folder}</small>
             {updateVersion(data, d) && <small>可更新至 v{updateVersion(data, d)}</small>}
           </div>
           <button type="button" className="pc-link" disabled={busy} onClick={() => {

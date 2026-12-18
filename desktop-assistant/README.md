@@ -2,9 +2,9 @@
 
 ## 员工从网页安装
 
-1. 登录自己的小象工作台，打开「电脑执行」，在当前工作电脑上下载对应的完整版。旧版桌面快捷方式仍可打开网页。安装包已带 Node 与 Codex，工作台账号和上游密钥不写入安装包。请只使用公司工作台的下载链接。
-2. 双击安装包，按系统提示确认。Windows 11 x64 需要支持 MXC，安装时可选择是否登录启动。Mac 支持 macOS 13.5 及以上的 Apple 芯片设备，默认登录启动，在助手里可以关闭。试点安装包未做发行签名，若被系统拦截，请联系管理员审核，不要关闭安全检查。
-3. 确认自动打开的工作台展示的设备名和目录属于自己。其他浏览器可在「管理电脑」手动输入弹窗中的配对码。配对码十分钟有效，切勿转发。过期时从开始菜单或个人文件夹的「应用程序」打开「小象电脑助手」，重新查看配对。
+1. 登录自己的小象工作台，打开「电脑执行」。旧版桌面快捷方式仍可打开网页。账号、设备令牌及上游密钥不会写入启动器。
+2. **Mac 内部试用版**支持 macOS 13.5 及以上的 Apple 芯片设备。点「下载 Mac 启动器」，解压后打开「小象电脑助手」，核对授权说明，自选登录启动。**Windows 11 x64** 需要支持 MXC，下载完整版后双击 EXE 文件。试点包没有发行签名，Mac 版没有苹果公证。若系统拦截，请联系管理员审核，不要关闭安全检查。
+3. 在自动打开的工作台中核对账号、电脑名和工作目录，确认绑定。网页未打开时，可在「管理电脑」手动输入本机显示的十位配对码。十分钟有效，请勿转发。Mac 首次确认后会自动下载约 190 MB 的组件，校验完毕并收到助手心跳后才能发任务。网络中断可以重新打开启动器重试，已确认的绑定会保留。启动器常驻副本在当前用户的「应用程序」中，日常在网页操作。
 4. Windows 将文件副本放入 `%USERPROFILE%\Xiaoxiang-Work`，Mac 放入 `~/小象工作`。每轮核对任务、模型和目录再授权。允许后任务能在该目录内读写和删除文件。停止不会自动恢复已修改文件。
 5. 更新前请结束正在执行的任务，在「管理电脑」下载新版并重新运行。更新保留原有绑定和工作目录。卸载前先在网页解除绑定，Windows 从设置的「已安装的应用」移除，Mac 打开助手点「卸载助手」。工作文件夹保留。更换使用人请使用独立的系统账号。
 
@@ -14,11 +14,14 @@
 
 ```bash
 node installer/windows/build.mjs "$WIN_RUNTIME" "$OUT/Xiaoxiang-Setup-win32-x64.exe" 1.0.0
-bash installer/macos/build.sh "$MAC_RUNTIME" "$OUT/Xiaoxiang-Setup-darwin-arm64.pkg" 1.0.0 https://ai.miwuj.cn
-bash installer/macos/verify.sh "$OUT/Xiaoxiang-Setup-darwin-arm64.pkg"
+python3 installer/macos/pack-runtime.py "$MAC_RUNTIME" "$OUT/Xiaoxiang-Runtime-darwin-arm64.zip"
+bash installer/macos/build.sh "$OUT"
+bash installer/macos/verify.sh "$OUT" --internal
 ```
 
-正式分发前完成组织签名和目标系统测试。按最终文件更新 `server/computerInstallers.json` 的版本、字节数和 SHA-256。先将两份安装包从暂存目录原子发布到应用私有目录 `data/computer/installers/<版本>/`，再发布对应应用代码。保留旧版以便回滚。服务启动后校验文件，再通过需登录的下载接口提供给员工。严禁在公开静态目录放置包含公司凭证的文件。
+Mac 1.1.0 使用 ONE 的本机准备流程。启动器内置唯一受信服务地址、版本、运行组件包长度和 SHA-256、解压内容哈希及厂商签名要求。更新组件后应核对 `pack-runtime.py` 输出并同步 `ManagedRuntime.swift`。版本、地址和校验值都包含在启动器代码签名中。构建机可用 `APPLE_APPLICATION_IDENTITY` 指定签名身份。内部模式允许记录分发评估失败并继续做隔离测试，不修改任何系统策略。面向常规下载需补齐 Developer ID 签名、公证和浏览器下载验收，运行不带 `--internal` 的验收命令。
+
+工作台用户下载启动器，运行组件接口只接受已绑定且账号仍有效的 Mac 设备令牌。两者都校验成功才展示 Mac 下载按钮。按最终文件更新 `server/computerInstallers.json` 的版本、字节数和 SHA-256。先将对应版本文件从暂存目录原子发布到应用私有目录 `data/computer/installers/<版本>/`，再发布应用代码。旧版文件留作回滚。不得把企业凭证放入下载文件。
 
 ## 可选的受管设备预置
 
