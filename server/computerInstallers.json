@@ -1,0 +1,18 @@
+[
+  {
+    "platform": "win32",
+    "arch": "x64",
+    "version": "1.0.0",
+    "filename": "Xiaoxiang-Setup-win32-x64.exe",
+    "bytes": 241375712,
+    "sha256": "74438932acbb3244551ac5c1d997b47e7e805218605fc069901862982e2ba190"
+  },
+  {
+    "platform": "darwin",
+    "arch": "arm64",
+    "version": "1.0.0",
+    "filename": "Xiaoxiang-Setup-darwin-arm64.pkg",
+    "bytes": 191242794,
+    "sha256": "33690e6f61a5e126e4ee0ef889f41525b6cef0beacf0ac89a850cfb6634f21b4"
+  }
+]

@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test:computer": "tsx --test server/computer*.test.ts && node --test desktop-assistant/test/*.test.mjs",
     "test:desktop": "DATA_DB_PROVIDER=disabled tsx --test server/desktopShortcut.test.ts",
     "test:finance-directory": "DATA_DB_PROVIDER=disabled tsx --test server/financeDirectory.test.ts",
     "test:alipay-accounts": "DATA_DB_PROVIDER=disabled tsx --test server/alipayAccounts.test.ts server/alipayAccountRoutes.test.ts",

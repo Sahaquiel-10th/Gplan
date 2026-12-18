@@ -7,3 +7,4 @@ dist
 data/*.json
 data/uploads/
 *.log
+data/computer/

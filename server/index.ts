@@ -10,6 +10,7 @@ import { createDashboardRouter } from "./dashboardRoutes.js";
 import { commerceLibraryUsesAttachment } from "./commerceMaterials.js";
 import { createCommerceRouter } from "./commerceRoutes.js";
 import { createReviewReplyRouter } from "./reviewReplyRoutes.js";
+import { computerRoutes } from "./computerRoutes.js";
 import { createInvoiceRouter } from "./invoiceRoutes.js";
 import { invoiceAgent, invoiceUsesAttachment, invoiceAttachment } from "./invoicePolicy.js";
 import { ensureReviewReplyAgent, reviewReplyUsesAttachment, reviewReplyAttachments } from "./reviewReplies.js";
@@ -133,6 +134,7 @@ if (process.env.NODE_ENV === "production" && (!process.env.JWT_SECRET?.trim() ||
   throw new Error("生产环境必须配置安全的 JWT_SECRET");
 }
 
+app.use("/api/computer/v1/responses", express.json({ limit: "8mb" }));
 app.use(express.json({ limit: "2mb" }));
 app.set("trust proxy", "loopback");
 app.disable("x-powered-by");
@@ -161,6 +163,12 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true });
 });
 
+const computer = computerRoutes(store, auth(jwtSecret), {
+  directory: path.join(root, "data", "computer"),
+  selfService: process.env.COMPUTER_SELF_SERVICE !== "off",
+  enrollmentKey: process.env.COMPUTER_ENROLLMENT_KEY
+});
+app.use("/api/computer", computer.router);
 app.use("/api/auth/desktop", desktopShortcutRouter(store, jwtSecret));
 app.use("/api/open/v1", clientDataApiRouter);
 app.use("/api", createOperationsRouter(store, jwtSecret));
@@ -1825,6 +1833,7 @@ app.delete("/api/admin/users/:id", ...admin, asyncRoute(async (req, res) => {
   res.json({ ok: true });
 }));
 
+app.use("/api/admin/computer-models", ...protectedAdmin, computer.admin);
 app.get("/api/admin/models", ...protectedAdmin, asyncRoute(async (_req, res) => {
   const db = await store.read();
   res.json({ models: db.models.map(adminModel) });

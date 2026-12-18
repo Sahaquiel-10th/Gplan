@@ -11,6 +11,9 @@ import { ImageEditWorkspace } from "./ImageEdit";
 import { ReviewRepliesWorkspace } from "./ReviewReplies";
 import { InvoiceWorkspace } from "./Invoices";
 import { DesktopShortcut } from "./DesktopShortcut";
+import { forgetPairing, pairingIntent } from "./computerPairing";
+import { ComputerInstallPanel } from "./ComputerInstall";
+import { ComputerModels, ComputerWorkspace } from "./ComputerWorkspace";
 import type { AgentSkill } from "../server/agentSkills";
 import React, { FormEvent, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -44,6 +47,7 @@ import {
   Menu,
   FlaskConical,
   MessageSquare,
+  Monitor,
   Paperclip,
   Plus,
   RotateCcw,
@@ -432,7 +436,7 @@ function MessageSources({ sources }: { sources?: SearchSource[] }) {
   );
 }
 
-function Login({ onDone, initialError = "" }: { onDone: (user: User) => void; initialError?: string }) {
+function Login({ onDone, initialError = "", pairing }: { onDone: (user: User) => void; initialError?: string; pairing?: boolean }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState(initialError);
@@ -462,6 +466,7 @@ function Login({ onDone, initialError = "" }: { onDone: (user: User) => void; in
             <p>企业内部智能协作平台</p>
           </div>
         </div>
+        {pairing && <p className="pc-login-note">登录小象后，请核对电脑和工作文件夹，再确认绑定。</p>}
         <label>
           账号
           <input
@@ -492,7 +497,9 @@ function Login({ onDone, initialError = "" }: { onDone: (user: User) => void; in
   );
 }
 
-function ChatApp({ user, onLogout, onUserChange }: { user: User; onLogout: () => void; onUserChange: (user: User) => void }) {
+function ChatApp({ user, onLogout, onUserChange, pairCode, onClosePair }: {
+  user: User; onLogout: () => void; onUserChange: (user: User) => void; pairCode?: string; onClosePair: () => void;
+}) {
   const conversationPageSize = 30;
   const [models, setModels] = useState<Model[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -510,7 +517,11 @@ function ChatApp({ user, onLogout, onUserChange }: { user: User; onLogout: () =>
   const [loadingByConversation, setLoadingByConversation] = useState<Record<string, boolean>>({});
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [view, setView] = useState<"chat" | "retrievalTest" | "admin" | "dashboard" | "memories" | "account" | "agents" | "agentEditor" | "operations" | "operationsNotifications" | "commerce" | "imageEdit" | "reviewReplies" | "invoices">("chat");
+  const [view, setView] = useState<"chat" | "computer" | "retrievalTest" | "admin" | "dashboard" | "memories" | "account" | "agents" | "agentEditor" | "operations" | "operationsNotifications" | "commerce" | "imageEdit" | "reviewReplies" | "invoices">(pairCode !== undefined ? "computer" : "chat");
+  useEffect(() => {
+    if (pairCode !== undefined && view !== "computer") onClosePair();
+  }, [pairCode, view, onClosePair]);
+  const [computerDraft, setComputerDraft] = useState<string>();
   const [operationDate, setOperationDate] = useState("");
   const [editingAgentId, setEditingAgentId] = useState<string | "new">("new");
   const [showArchived, setShowArchived] = useState(false);
@@ -680,6 +691,12 @@ function ChatApp({ user, onLogout, onUserChange }: { user: User; onLogout: () =>
     setWebSearch(false);
     setEnterpriseDataByConversation(items => ({ ...items, draft: false }));
     setView("chat");
+    setSidebarOpen(false);
+  }
+
+  function openComputer(draft?: string) {
+    setComputerDraft(draft);
+    setView("computer");
     setSidebarOpen(false);
   }
 
@@ -968,6 +985,10 @@ function ChatApp({ user, onLogout, onUserChange }: { user: User; onLogout: () =>
           <MessageSquare size={17} />
           新聊天
         </button>
+        <button className={`nav-item ${view === "computer" ? "active" : ""}`} onClick={() => openComputer()}>
+          <Monitor size={17} />
+          电脑执行
+        </button>
         <button className={`nav-item ${view === "memories" ? "active" : ""}`} onClick={() => { setView("memories"); setActiveId(""); setSidebarOpen(false); }}>
           <Brain size={16} />
           我的记忆
@@ -1115,6 +1136,9 @@ function ChatApp({ user, onLogout, onUserChange }: { user: User; onLogout: () =>
         onOpenMenu={() => setSidebarOpen(true)} />}
       {view === "retrievalTest" && user.role === "admin" ? null : view === "admin" && user.role === "admin" ? (
         <AdminPanel refreshModels={refresh} onOpenSidebar={() => setSidebarOpen(true)} />
+      ) : view === "computer" ? (
+        <ComputerWorkspace api={api} userId={user.id} username={user.username} initialText={computerDraft}
+          pairCode={pairCode} onClosePair={onClosePair} onBack={() => setView("chat")} onOpenSidebar={() => setSidebarOpen(true)} />
       ) : view === "dashboard" ? (
         <DashboardWorkspace api={api} onOpenSidebar={() => setSidebarOpen(true)} />
       ) : view === "operationsNotifications" ? (
@@ -1136,7 +1160,7 @@ function ChatApp({ user, onLogout, onUserChange }: { user: User; onLogout: () =>
       ) : view === "agentEditor" ? (
         <AgentEditorPage user={user} agent={editingAgentId === "new" ? undefined : agents.find((item) => item.id === editingAgentId)} agents={agents} models={models} onCancel={() => setView("agents")} onSaved={async () => { await refresh(); setView("agents"); }} />
       ) : view === "account" ? (
-        <AccountPage user={user} onOpenSidebar={() => setSidebarOpen(true)} />
+        <AccountPage user={user} onOpenComputer={() => openComputer("")} onOpenSidebar={() => setSidebarOpen(true)} />
       ) : (
       <section className="chat">
         <header className="chat-header">
@@ -1255,6 +1279,14 @@ function ChatApp({ user, onLogout, onUserChange }: { user: User; onLogout: () =>
               >
                 <Globe2 size={18} />
               </button>
+              {!activeAgent && !active && currentModel?.kind !== "image" && (
+                <button type="button" className="composer-tool computer-switch" aria-label="切换到电脑执行"
+                  title={pendingAttachments.length ? "请先移除聊天附件，电脑执行使用电脑上的工作文件夹" : "带上输入的文字，切换到电脑执行"}
+                  disabled={activeLoading || uploadingAttachments || !!pendingAttachments.length}
+                  onClick={() => openComputer(content)}>
+                  <Monitor size={17} /><span>电脑执行</span>
+                </button>
+              )}
               {user.role === "admin" ? <button
                 className={"composer-tool enterprise-data-toggle " + (useEnterpriseData ? "active" : "")}
                 type="button"
@@ -1597,7 +1629,7 @@ function AgentEditorPage({ user, agent, agents, models, onCancel, onSaved }: {
   </section>;
 }
 
-function AccountPage({ user, onOpenSidebar }: { user: User; onOpenSidebar: () => void }) {
+function AccountPage({ user, onOpenSidebar, onOpenComputer }: { user: User; onOpenSidebar: () => void; onOpenComputer: () => void }) {
   const [shortcutRevision, setShortcutRevision] = useState(0);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -1637,6 +1669,7 @@ function AccountPage({ user, onOpenSidebar }: { user: User; onOpenSidebar: () =>
       </header>
       <div className="account-body">
         <DesktopShortcut key={shortcutRevision} user={user} api={api} />
+        <ComputerInstallPanel api={api} onOpen={onOpenComputer} />
         <form className="account-panel" onSubmit={changePassword}>
           <div className="account-panel-title"><LockKeyhole size={18} /><h3>修改密码</h3></div>
           <label>当前密码<input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>
@@ -2270,7 +2303,7 @@ function SecureAdminTab({ users, refreshModels }: { users: User[]; refreshModels
   const [checking, setChecking] = useState(true);
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
-  const [subtab, setSubtab] = useState<"models" | "records">("models");
+  const [subtab, setSubtab] = useState<"models" | "computer" | "records">("models");
   const [models, setModels] = useState<Model[]>([]);
   const [records, setRecords] = useState<(Conversation & { user: User })[]>([]);
 
@@ -2327,10 +2360,13 @@ function SecureAdminTab({ users, refreshModels }: { users: User[]; refreshModels
     <div className="secure-admin">
       <nav className="subtabs">
         <button className={subtab === "models" ? "active" : ""} onClick={() => setSubtab("models")}><Bot size={16} />模型配置</button>
+        <button className={subtab === "computer" ? "active" : ""} onClick={() => setSubtab("computer")}><Monitor size={16} />电脑执行</button>
         <button className={subtab === "records" ? "active" : ""} onClick={() => setSubtab("records")}><BarChart3 size={16} />记录与用量</button>
       </nav>
       {subtab === "models" ? (
         <ModelsTab models={models} reload={async () => { await loadProtected(); await refreshModels(); }} />
+      ) : subtab === "computer" ? (
+        <ComputerModels api={api} models={models} />
       ) : <RecordsTab records={records} users={users} />}
     </div>
   );
@@ -3507,6 +3543,11 @@ function PublicAgentPage({ slug }: { slug: string }) {
 }
 
 function App() {
+  const [pairCode, setPairCode] = useState(pairingIntent);
+  const closePair = React.useCallback(() => {
+    forgetPairing();
+    setPairCode(undefined);
+  }, []);
   const [user, setUser] = useState<User | null>(null);
   const [booting, setBooting] = useState(true);
   const [loginError, setLoginError] = useState("");
@@ -3536,13 +3577,16 @@ function App() {
 
   if (publicAgentSlug) return <PublicAgentPage slug={decodeURIComponent(publicAgentSlug)} />;
   if (booting) return <div className="boot">加载中...</div>;
-  if (!user) return <Login initialError={loginError} onDone={account => { setLoginError(""); setUser(account); }} />;
+  if (!user) return <Login pairing={pairCode !== undefined} initialError={loginError} onDone={account => { setLoginError(""); setUser(account); }} />;
   return (
     <ChatApp
       key={user.id + ":" + user.companyId + ":" + user.role}
       user={user}
       onUserChange={setUser}
+      pairCode={pairCode}
+      onClosePair={closePair}
       onLogout={() => {
+        closePair();
         api("/api/auth/logout", { method: "POST" }).catch(() => undefined);
         setUser(null);
       }}

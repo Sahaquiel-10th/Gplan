@@ -37,6 +37,7 @@ npm run test:model-connections
 npm run test:review-replies
 npm run test:invoices
 npm run test:desktop
+npm run test:computer
 npm run build
 GPLAN_ENV_FILE="$app_dir/.env" node --import tsx scripts/check-inventory-writes.ts
 
