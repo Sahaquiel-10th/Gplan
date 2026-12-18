@@ -23,21 +23,7 @@ func prompt(_ title: String, _ message: String, _ buttons: [String] = ["知道�
 }
 
 func validateBundle(_ url: URL) throws {
-    let checker = Process()
-    checker.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-    checker.arguments = ["--verify", "--deep", "--strict", url.path]
-    checker.standardOutput = FileHandle.nullDevice
-    checker.standardError = FileHandle.nullDevice
-    try checker.run()
-    checker.waitUntilExit()
-    let info = try PropertyListSerialization.propertyList(
-        from: Data(contentsOf: url.appendingPathComponent("Contents/Info.plist")), format:nil) as? [String: Any]
-    guard checker.terminationStatus == 0,
-          info?["CFBundleIdentifier"] as? String == "cn.miwuj.xiaoxiang.assistant.manager",
-          info?["CFBundleVersion"] as? String == ManagedRuntime.version,
-          info?["XXServer"] as? String == DeviceBinding.origin else {
-        throw AssistantError.error("启动器完整性校验失败，请从小象工作台重新下载。")
-    }
+    try verifyLauncher(url, version: DeviceBinding.launcherVersion, origin: DeviceBinding.origin)
 }
 
 @MainActor
@@ -238,6 +224,18 @@ final class Setup: NSObject, NSApplicationDelegate {
 }
 
 umask(0o077)
+// Diagnostic mode exercises the same startup checks, without registering a
+// device, modifying user folders, presenting UI, or contacting the server.
+if CommandLine.arguments.dropFirst().elementsEqual(["--verify-only"]) {
+    do {
+        try validateBundle(Bundle.main.bundleURL.resolvingSymlinksInPath())
+        print("小象电脑助手 \(DeviceBinding.launcherVersion) 完整性校验通过")
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+        exit(1)
+    }
+}
 let application = NSApplication.shared
 application.setActivationPolicy(.regular)
 let delegate = MainActor.assumeIsolated { Setup() }

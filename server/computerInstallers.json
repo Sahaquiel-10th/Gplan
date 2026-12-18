@@ -10,10 +10,11 @@
   {
     "platform": "darwin",
     "arch": "arm64",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "filename": "Xiaoxiang-Launcher-darwin-arm64.zip",
-    "bytes": 806752,
-    "sha256": "2cf71d63975854538c0e9d66f6e3be9d1e2d1a87209068dd736e75b668ef92c9"
+    "bytes": 812006,
+    "sha256": "dc1167b5ab87015dfa27ecb53a8982e6444e3cbd43b04cc0d021ae2b308d1685",
+    "runtimeVersion": "1.1.0"
   },
   {
     "platform": "darwin",

@@ -208,7 +208,7 @@ export class ComputerTasks {
       this.state.devices.push(d);
     }
     d.owner = ownerOf(user);
-    if (d.platform === "darwin" && d.version === "1.1.0") this.preparingUntil.set(d.id, this.clock() + 900_000);
+    if (d.platform === "darwin" && (d.version === "1.1.0" || d.version === "1.1.1")) this.preparingUntil.set(d.id, this.clock() + 900_000);
     delete d.pairHash;
     this.persist();
     return d.id;

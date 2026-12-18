@@ -27,11 +27,13 @@ async function fixture(ctx: TestContext, mac = false) {
   const app = express();
   const calls: Array<{ input: Array<{type: string; output?: string}> }> = [];
   const cookie = randomBytes(32).toString("hex");
-  const folder = join(root, "storage", "installers", "1.1.0");
   const assets = mac ? ["Xiaoxiang-Launcher-darwin-arm64.zip","Xiaoxiang-Runtime-darwin-arm64.zip"].map(filename => {
+    const runtimeVersion = "1.1.0";
+    const version = filename.includes("Launcher") ? "1.1.1" : runtimeVersion;
+    const folder = join(root, "storage", "installers", version);
     mkdirSync(folder,{ recursive:true });
     writeFileSync(join(folder,filename),filename);
-    return { platform:"darwin" as const, arch:"arm64" as const, version:"1.1.0", filename, bytes:filename.length,
+    return { platform:"darwin" as const, arch:"arm64" as const, version, runtimeVersion, filename, bytes:filename.length,
       sha256:createHash("sha256").update(filename).digest("hex") };
   }) : [];
   const routes = computerRoutes({ read: async () => db, mutate: async fn => fn(db) }, (req, res, next) => {
@@ -192,7 +194,7 @@ test("real helper and CLI, local mock provider: pair, reject, approve, create, r
   const {pairingCode} = JSON.parse(line);
   const {device} = await api("/pair/preview",{code:pairingCode});
   assert.equal(device.folder,realpathSync.native(folder));
-  assert.equal(device.version, process.platform === "darwin" ? "1.1.0" : "1.0.0");
+  assert.equal(device.version, process.platform === "darwin" ? "1.1.1" : "1.0.0");
   const result = await api("/pair",{code:pairingCode,deviceId:device.id});
   assert.equal(result.deviceId,device.id);
   await until(async () => (await api("")).devices[0]?.online);
@@ -236,7 +238,7 @@ test("real helper and CLI, local mock provider: pair, reject, approve, create, r
 test("Mac launcher must bind before accessing its runtime and cannot accept a job by checking setup", async ctx => {
   const {api,origin,cookie} = await fixture(ctx,true);
   const base = origin + "/api/computer";
-  const input = {name:"Mac",platform:"darwin",folder:"/Users/demo/小象工作",version:"1.1.0"};
+  const input = {name:"Mac",platform:"darwin",folder:"/Users/demo/小象工作",version:"1.1.1"};
   const {deviceToken,deviceId,pairingCode:code} = await api("/agent/bootstrap",input);
   const headers = {authorization:"Bearer " + deviceToken};
   const runtime = "/1.1.0/Xiaoxiang-Runtime-darwin-arm64.zip";
@@ -250,6 +252,7 @@ test("Mac launcher must bind before accessing its runtime and cannot accept a jo
   const catalog = await until(async () => {const view=await api("");return view.installers.length ? view : null;});
   assert.equal(catalog.installers.length,1);
   const [launcher]=catalog.installers;
+  assert.equal(launcher.version,"1.1.1");
   assert.equal(launcher.filename,"Xiaoxiang-Launcher-darwin-arm64.zip");
   assert.equal(catalog.devices[0].preparing,true);
   assert.equal(catalog.devices[0].online,false);
@@ -258,7 +261,7 @@ test("Mac launcher must bind before accessing its runtime and cannot accept a jo
   assert.equal(await (await download()).text(),runtime.split("/").pop());
   const task={instruction:"test",deviceId,modelId:"m1",requestId:randomUUID()};
   await api("/tasks",task,409);
-  const poll=()=>fetch(base+"/agent/poll",{method:"POST",headers:{...headers,"content-type":"application/json"},body:'{"version":"1.1.0"}'}).then(r=>r.json());
+  const poll=()=>fetch(base+"/agent/poll",{method:"POST",headers:{...headers,"content-type":"application/json"},body:'{"version":"1.1.1"}'}).then(r=>r.json());
   assert.deepEqual(await poll(),{paired:true});
   assert.equal((await api("")).devices[0].preparing,false);
   const added=await api("/tasks",task);

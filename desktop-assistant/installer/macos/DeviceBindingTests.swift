@@ -42,7 +42,7 @@ struct DeviceBindingTests {
                 let auth = request.value(forHTTPHeaderField: "Authorization")
                 if endpoint == "bootstrap" {
                     precondition(auth == nil)
-                    precondition(body == ["name":"Mac", "platform":"darwin", "version":"1.1.0", "folder":folder.path])
+                    precondition(body == ["name":"Mac", "platform":"darwin", "version":"1.1.1", "folder":folder.path])
                 } else {
                     precondition(endpoint == "setup" && auth == "Bearer " + token && body.isEmpty)
                 }

@@ -19,7 +19,11 @@ bash installer/macos/build.sh "$OUT"
 bash installer/macos/verify.sh "$OUT" --internal
 ```
 
-Mac 1.1.0 使用 ONE 的本机准备流程。启动器内置唯一受信服务地址、版本、运行组件包长度和 SHA-256、解压内容哈希及厂商签名要求。更新组件后应核对 `pack-runtime.py` 输出并同步 `ManagedRuntime.swift`。版本、地址和校验值都包含在启动器代码签名中。构建机可用 `APPLE_APPLICATION_IDENTITY` 指定签名身份。内部模式允许记录分发评估失败并继续做隔离测试，不修改任何系统策略。面向常规下载需补齐 Developer ID 签名、公证和浏览器下载验收，运行不带 `--internal` 的验收命令。
+Mac 1.1.1 延续 ONE 的本机准备流程，运行组件仍使用 1.1.0。已有完整缓存时不重复下载。启动器和运行组件的版本分别记录在发布清单的 `version` 和 `runtimeVersion` 中。
+
+启动器在原位置、复制前后均会校验签名和封存的资源。访达可能在应用包根目录添加 `kHasBundle` 标记。只允许这一种已知的 32 字节标记，兼容检查仍会拒绝资源叉、异常文件、链接及内容变更。检查既不改写应用，也不修改系统安全设置。运行组件继续按原有策略校验。
+
+启动器内置唯一受信服务地址、版本、运行组件包长度和 SHA-256、解压内容哈希及厂商签名要求。更新组件后应核对 `pack-runtime.py` 输出并同步 `ManagedRuntime.swift`。版本、地址和校验值都包含在启动器代码签名中。构建机可用 `APPLE_APPLICATION_IDENTITY` 指定签名身份。内部模式允许记录分发评估失败并继续做隔离测试，不修改任何系统策略。面向常规下载需补齐 Developer ID 签名、公证和浏览器下载验收，运行不带 `--internal` 的验收命令。
 
 工作台用户下载启动器，运行组件接口只接受已绑定且账号仍有效的 Mac 设备令牌。两者都校验成功才展示 Mac 下载按钮。按最终文件更新 `server/computerInstallers.json` 的版本、字节数和 SHA-256。先将对应版本文件从暂存目录原子发布到应用私有目录 `data/computer/installers/<版本>/`，再发布应用代码。旧版文件留作回滚。不得把企业凭证放入下载文件。
 

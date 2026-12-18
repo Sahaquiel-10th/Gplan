@@ -4,6 +4,7 @@ import Darwin
 // The installer can prepare a device, but only the employee's logged-in browser
 // can approve pairing. The setup route can never claim work or mark us online.
 struct DeviceBinding {
+    static let launcherVersion = "1.1.1"
     static let origin = "https://ai.miwuj.cn"
     enum Failure: LocalizedError, Equatable {
         case revoked, forbidden, expired, storage, invalid, network, limited
@@ -205,7 +206,7 @@ struct DeviceBinding {
         }
         if pending == nil {
             let reply: Registration = try await post("bootstrap", body: [
-                "platform": "darwin", "version": "1.1.0", "folder": folder.path,
+                "platform": "darwin", "version": Self.launcherVersion, "folder": folder.path,
                 "name": name.isEmpty ? "Mac" : String(name.prefix(60))
             ])
             let device = Device(deviceId: reply.deviceId, deviceToken: reply.deviceToken, server: Self.origin,

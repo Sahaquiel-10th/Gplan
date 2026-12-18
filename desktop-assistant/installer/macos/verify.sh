@@ -26,6 +26,9 @@ fi
 compile() {
   xcrun swiftc -target arm64-apple-macosx13.5 -module-cache-path "$here/.cache" "$@"
 }
+"$app/Contents/MacOS/Xiaoxiang" --verify-only
+compile "$here"/{Agent,BundleIntegrity,BundleIntegrityTests}.swift -o "$stage/bundle"
+"$stage/bundle" "$app"
 compile "$here"/{Agent,Tests}.swift -o "$stage/check"
 "$stage/check" "$stage"
 compile "$here"/{DeviceBinding,DeviceBindingTests}.swift -o "$stage/binding"

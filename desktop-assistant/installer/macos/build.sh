@@ -5,7 +5,7 @@ export COPYFILE_DISABLE=1
 here="$(cd "$(dirname "$0")" && pwd -P)"
 assistant="$(cd "$here/../.." && pwd -P)"
 destination="$(cd "$1" && pwd -P)/Xiaoxiang-Launcher-darwin-arm64.zip"
-version=1.1.0
+version=1.1.1
 origin=https://ai.miwuj.cn
 stage="$(mktemp -d "$here/.build.XXXXXXXX")"
 trap 'if [[ -d "$stage" ]]; then /usr/bin/trash "$stage"; fi' EXIT
@@ -15,7 +15,7 @@ program="$resource/assistant"
 mkdir -p "$app/Contents/MacOS" "$program" "$stage/mark.iconset"
 cp "$assistant"/{agent,config,codex}.mjs "$program/"
 xcrun swiftc -target arm64-apple-macosx13.5 -O -module-cache-path "$here/.cache" \
-  "$here"/{Agent,DeviceBinding,ManagedRuntime,main}.swift -o "$app/Contents/MacOS/Xiaoxiang"
+  "$here"/{Agent,BundleIntegrity,DeviceBinding,ManagedRuntime,main}.swift -o "$app/Contents/MacOS/Xiaoxiang"
 for size in 16 32 128 256 512; do
   sips -z "$size" "$size" "$assistant/../public/brand/xiaoxiang-mark.png" --out "$stage/mark.iconset/icon_$size"x"$size.png" >/dev/null
   sips -z "$((size*2))" "$((size*2))" "$assistant/../public/brand/xiaoxiang-mark.png" --out "$stage/mark.iconset/icon_$size"x"$size@2x.png" >/dev/null

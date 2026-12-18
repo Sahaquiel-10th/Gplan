@@ -5,11 +5,11 @@ import type { RequestHandler } from "express";
 import type { ComputerInstaller } from "../shared/computer.js";
 import release from "./computerInstallers.json";
 
-export type Asset = Omit<ComputerInstaller, "url">;
+export type Asset = Omit<ComputerInstaller, "url"> & { runtimeVersion?: string };
 const runtime = "Xiaoxiang-Runtime-darwin-arm64.zip";
 const launcher = "Xiaoxiang-Launcher-darwin-arm64.zip";
 export function computerInstallers(directory: string, enabled: boolean, assets = release as Asset[]) {
-  const verified: ComputerInstaller[] = [];
+  const verified: (ComputerInstaller & { runtimeVersion?: string })[] = [];
   const file = (asset: Asset) => path.join(directory, "installers", asset.version, asset.filename);
   // Hash outside the event loop's synchronous startup path. Missing / incomplete
   // packages must never disable chat or expose half-uploaded executables.
@@ -30,9 +30,9 @@ export function computerInstallers(directory: string, enabled: boolean, assets =
     }
   }
   const ready = Promise.all(enabled ? assets.map(verify) : []);
-  // Do not advertise a launcher if the corresponding payload is missing or corrupt.
+  // A launcher-only fix may reuse the exact same reviewed runtime and its cache.
   const list = () => verified.filter(a => a.filename !== runtime && (a.filename !== launcher ||
-    verified.some(b => b.filename === runtime && b.version === a.version)));
+    verified.some(b => b.filename === runtime && b.version === (a.runtimeVersion || a.version))));
   const serve = (runtimeOnly: boolean): RequestHandler => (req, res, next) => {
     const asset = (runtimeOnly ? verified.filter(a => a.filename === runtime) : list())
       .find(a => a.filename === req.params.filename && a.version === req.params.version);
