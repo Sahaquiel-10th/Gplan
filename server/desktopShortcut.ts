@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { Router, type Request } from "express";
 import type { Store } from "./db.js";
+import { buildDesktopFile } from "./desktopFiles.js";
 import { asyncRoute, auth, cookieValue, sessionCookieOptions, sessionUser, startSession } from "./middleware.js";
 import { hashToken, verifyToken } from "./security.js";
 import { publicUser } from "./serializers.js";
@@ -85,6 +86,19 @@ export function desktopShortcutRouter(store: Store, secret: string) {
     const { device, ...status } = result;
     res.cookie(deviceCookie, device, { ...sessionCookieOptions(), path, maxAge: result.expiresAt - Date.now() });
     res.json(status);
+  }));
+
+  router.post("/download", asyncRoute(async (req, res) => {
+    const platform = req.body.platform;
+    if (platform !== "mac" && platform !== "windows" && platform !== "url") {
+      return res.status(400).json({ error: "请选择电脑系统" });
+    }
+    const device = currentDevice(req);
+    const hash = device && hashToken(device);
+    const bound = activeShortcuts(req.user!).find(s => s.deviceHash === hash && s.id === req.body.id);
+    if (!bound) return res.status(403).json({ error: "未找到本机绑定，请允许本站使用 Cookie 后重新下载。" });
+    const file = await buildDesktopFile(platform, req.user!.username, bound.id, req.get("Origin"));
+    res.attachment(file.filename).type(platform === "mac" ? "application/zip" : "application/octet-stream").send(file.bytes);
   }));
 
   router.delete("/", asyncRoute(async (req, res) => {

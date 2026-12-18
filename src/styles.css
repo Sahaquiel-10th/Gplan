@@ -1231,10 +1231,15 @@ label.composer-tool {
 }
 
 .shortcut-file,
+.shortcut-download,
 .shortcut-revoke {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.shortcut-download {
+  flex-wrap: wrap;
 }
 
 .shortcut-file {

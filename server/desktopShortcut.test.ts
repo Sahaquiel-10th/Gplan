@@ -9,9 +9,30 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { hashPassword } from "./security.js";
+import JSZip from "jszip";
+import { buildDesktopFile } from "./desktopFiles.js";
 
 const desktop = "/auth/desktop";
 const initialPassword = "test-only-password";
+
+test("desktop files use a fixed host and cannot embed user-controlled paths or malformed IDs", async () => {
+  const id = "a".repeat(48);
+  const { filename, bytes } = await buildDesktopFile("mac", "张/三:甲\\乙\r\n", id, "https://other.invalid");
+  assert.equal(filename, "小象工作台 - 张_三_甲_乙__.zip");
+  const archive = await JSZip.loadAsync(bytes, { checkCRC32: true });
+  const link = filename.replace(/\.zip$/, ".webloc");
+  const plist = await archive.file(link)!.async("text");
+  assert.ok(plist.includes("https://ai.miwuj.cn/desktop#desktop=" + id));
+  assert.ok(!plist.includes("other.invalid"));
+  const icon = await archive.file("__MACOSX/._" + link)!.async("nodebuffer");
+  assert.equal(icon.readUInt32BE(0), 0x00051607); // AppleDouble
+  assert.equal(icon.readUInt32BE(26), 9); // FinderInfo
+  assert.ok(icon.readUInt16BE(icon.readUInt32BE(30) + 8) & 0x0400); // kHasCustomIcon
+  assert.equal(icon.readUInt32BE(38), 2); // Resource fork
+  assert.ok(icon.includes("icns"));
+  assert.ok(!icon.includes(id));
+  await assert.rejects(buildDesktopFile("windows", "测试", "x".repeat(48)), /标识无效/);
+});
 
 function cookie(headers: Headers, name: string) {
   const header = headers.getSetCookie().find(value => value.startsWith(name + "="));
@@ -123,6 +144,41 @@ test("desktop shortcuts require their bound browser and respect account revocati
   await request("DELETE", desktop, "", { userId: "alice" }, 401);
   const a = await download("alice", alice);
   const b = await download("bob", bob);
+  const fileEndpoint = desktop + "/download";
+  const options = { userId: "alice", id: a.id, platform: "mac" };
+  await request("POST", fileEndpoint, "", options, 401);
+  await request("POST", fileEndpoint, alice, options, 403);
+  await request("POST", fileEndpoint, alice + "; " + b.device, options, 403);
+  await request("POST", fileEndpoint, bob + "; " + b.device, options, 409);
+  await request("POST", fileEndpoint, alice + "; " + a.device, { ...options, platform: "other" }, 400);
+  async function getFile(platform: string) {
+    const r = await fetch(base + fileEndpoint, {
+      method: "POST",
+      headers: { Cookie: alice + "; " + a.device, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...options, platform })
+    });
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get("Cache-Control")!, /no-store/);
+    assert.match(r.headers.get("Content-Disposition")!, /attachment;.*filename\*=UTF-8''/);
+    const file = Buffer.from(await r.arrayBuffer());
+    assert.ok(!file.includes(a.device.split("=")[1]));
+    assert.ok(!file.includes(initialPassword));
+    return file;
+  }
+  const [mac, win, fallback] = await Promise.all(["mac", "windows", "url"].map(getFile));
+  const zip = await JSZip.loadAsync(mac, { checkCRC32: true });
+  const url = "https://ai.miwuj.cn/desktop#desktop=" + a.id;
+  assert.ok((await zip.file("小象工作台 - alice.webloc")!.async("text")).includes(url));
+  assert.ok(zip.file("__MACOSX/._小象工作台 - alice.webloc"));
+  assert.equal(fallback.toString(), "[InternetShortcut]\r\nURL=" + url + "\r\n");
+  assert.equal(win.toString("ascii", 0, 2), "MZ");
+  assert.ok(win.includes(".rsrc") && win.includes("ShellExecuteW"));
+  const source = await fs.readFile(path.join(root, "server/assets/desktop-windows.exe"));
+  const marker = Buffer.from("GPLAN_DESKTOP_ID_".padEnd(48, "X"));
+  const offset = source.indexOf(marker);
+  assert.ok(offset > 0 && !win.includes(marker));
+  source.write(a.id, offset, 48, "ascii");
+  assert.ok(win.equals(source), "only the binding ID differs from the built Windows launcher");
   await request("POST", desktop, bob, { userId: "alice" }, 409);
   await request("DELETE", desktop, bob, { userId: "alice" }, 409);
   await request("GET", "/admin/users", admin);
@@ -141,6 +197,7 @@ test("desktop shortcuts require their bound browser and respect account revocati
   assert.equal(info.data.expiresAt, null);
   const second = await download("alice", fresh);
   await request("DELETE", desktop, fresh, { userId: "alice" });
+  await request("POST", fileEndpoint, fresh + "; " + a.device, options, 403);
   await expectRevoked(a, shortcutSession);
   await request("POST", desktop + "/login", second.device, { id: second.id }, 401);
   const bobSession = await open(b.id, b.device, "bob");
